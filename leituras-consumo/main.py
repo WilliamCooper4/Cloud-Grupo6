@@ -1,4 +1,7 @@
 import os
+from contextlib import asynccontextmanager
+from threading import Event, Thread
+from alerts import publish_loop
 import json
 from pathlib import Path
 from fastapi import FastAPI, HTTPException
@@ -12,7 +15,22 @@ config = json.loads(Path(os.environ["CONFIG_FILE"]).read_text())
 client = MongoClient(config["DB_URI"], username=config["DB_USER"], password=config["DB_PASSWORD"],
                      tz_aware=True, maxPoolSize=10, serverSelectionTimeoutMS=8000)
 collection = client[config["DB_NAME"]]["leituras"]
-app = FastAPI(title="SmartWater · Leituras", redirect_slashes=False)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    stop = Event()
+    worker = Thread(target=publish_loop, args=(collection, config, stop), daemon=True)
+    worker.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        worker.join(timeout=3)
+        client.close()
+
+
+app = FastAPI(lifespan=lifespan, title="SmartWater · Leituras", redirect_slashes=False)
 for router in routes(Readings(collection, config), config):
     app.include_router(router)
 

@@ -12,7 +12,7 @@ para [utilizadores](http://localhost:3000/docs/users/),
 [equipamentos](http://localhost:3000/docs/equipment/) e
 [notificações](http://localhost:3000/docs/notifications/).
 Cada vista disponibiliza o respetivo `openapi.json`. A documentação abrange
-as rotas públicas do gateway. Avisos e tickets têm respostas provisórias.
+as rotas públicas do gateway. Os pedidos de avisos e tickets exigem JWT.
 
 Em `POST /users/login`, selecionar **Try it out**, introduzir as credenciais
 de teste e executar. Em **Authorize**, colar apenas o valor de `accessToken`.
@@ -61,6 +61,34 @@ nem a pasta `.runtime`, que contém a chave privada e configurações locais.
   `EMAIL_PASS`, `C_CLOUD_NAME`, `C_API_KEY` e `C_API_SECRET`.
 - As antigas variáveis `DB_USER`, `DB_PASSWORD`, `SECRET` e `DB_HOST` não são usadas.
 
+## Consumos anormais, avisos e tickets
+
+Em `.env`, definir `CONSUMPTION_LIMIT=100` ou outro número positivo.
+Cada leitura é tratada como consumo do intervalo, na unidade enviada.
+Um valor estritamente superior ao limite marca `Anomalo=true` no POST ou PATCH.
+Para contadores cumulativos é necessário adaptar a regra ao diferencial.
+No Swarm, o RabbitMQ é interno. Preservar `.runtime/rabbit-password`
+com o volume do broker, pois o utilizador é criado na primeira inicialização.
+Para `npm start`, iniciar um RabbitMQ acessível e definir `AMQP_URL` no
+`.env` (por omissão `amqp://guest:guest@127.0.0.1:5672` para um broker local).
+
+Demonstração pelo Swagger com tokens válidos e um contador de um local de teste
+
+1. Como ADM/MNT, executar `POST /readings` com `{"id_contador":"<id de 24 hexadecimais>","leitura":120}`.
+2. Consultar `GET /warnings` alguns segundos depois como titular do local ou ADM/MNT.
+   O aviso automático tem o mesmo `_id` da leitura. Contadores sem local direto
+   ou sem titular válido produzem avisos apenas para ADM/MNT.
+3. Como titular, executar `POST /tickets` com `{"warningId":"<id do aviso>","titulo":"Possível fuga","text":"Verificar contador"}`.
+   A associação é opcional. O aviso tem de estar visível e pertencer ao titular do ticket.
+4. Como MNT, executar `PATCH /tickets/{id}` com `{"estado":"em_tratamento"}` e depois
+   `{"estado":"resolvido"}`. O estado inicial é `aberto`.
+
+Ambos os recursos suportam GET e POST na coleção e GET, PUT, PATCH e DELETE por ID.
+POST e PUT requerem `titulo` e `text`. Só ADM/MNT podem escrever avisos,
+definir `visivel`, escolher `userId` na criação ou mudar o estado dos tickets.
+Os restantes utilizadores gerem os seus tickets e consultam os seus avisos visíveis.
+O histórico de avisos já publicados é preservado quando a leitura é corrigida ou eliminada.
+
 ## Docker Swarm
 
 Em Docker Desktop com contentores Linux e um único nó, executar `docker swarm init`
@@ -73,7 +101,7 @@ docker stack ps smartwater --no-trunc
 Invoke-WebRequest http://localhost:3000/health
 ```
 
-O script constrói cinco imagens, cria cinco Docker Secrets versionados
+O script constrói cinco imagens, cria seis Docker Secrets versionados
 por stdin e executa `docker stack deploy`. Aguardar 1/1 em cada serviço.
 Só o gateway publica a porta 3000. O endpoint de saúde do gateway só
 confirma o estado do próprio processo. Verificar os restantes serviços
@@ -107,6 +135,14 @@ Com a porta 3000 livre e Python 3.12 num ambiente virtual ativo, executar
 npm test
 docker build -t smartwater-readings:test leituras-consumo
 Get-Content -Raw test/readings_test.py | docker run --rm -i --network none smartwater-readings:test python -
+```
+
+Para testar a integração real entre Python, MongoDB, RabbitMQ e Node.js
+numa rede isolada, com a consulta ao serviço de equipamentos simulada, executar
+
+```powershell
+docker compose -f test/alerts.compose.yml up --build --exit-code-from check --attach check --attach producer
+docker compose -f test/alerts.compose.yml down -v
 ```
 
 Os testes Node simulam as operações MongoDB e o serviço de leituras.

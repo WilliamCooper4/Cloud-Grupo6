@@ -30,8 +30,11 @@ def check_counter(config, counter):
         response.raise_for_status()
     except httpx.HTTPError:
         raise HTTPException(503, "Equipment unavailable")
-    if not response.json()["exists"]:
+    data = response.json()
+    if not data["exists"]:
         raise HTTPException(404, "Counter not found")
+    owner = data.get("userId")
+    return owner if ObjectId.is_valid(owner) else None
 
 
 def monthly_range(month, year):

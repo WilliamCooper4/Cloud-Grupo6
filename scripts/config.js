@@ -41,5 +41,15 @@ export function configs(local = false) {
     files.users[key] = env[key];
   Object.assign(files.equipment, { JWT_PUBLIC_KEY, USERS_LINK, READINGS_LINK, READINGS_URL: urls.readings });
   Object.assign(files.readings, { JWT_PUBLIC_KEY, READINGS_LINK, EQUIPMENT_URL: urls.equipment });
+  const CONSUMPTION_LIMIT = Number(env.CONSUMPTION_LIMIT || 100);
+  if (!Number.isFinite(CONSUMPTION_LIMIT) || CONSUMPTION_LIMIT <= 0) throw new Error('Invalid CONSUMPTION_LIMIT');
+  const brokerKey = '.runtime/rabbit-password';
+  if (!existsSync(brokerKey)) writeFileSync(brokerKey, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 });
+  const password = readFileSync(brokerKey, 'utf8').trim();
+  const AMQP_URL = local ? env.AMQP_URL || 'amqp://guest:guest@127.0.0.1:5672' :
+    'amqp://smartwater:' + password + '@rabbitmq:5672';
+  Object.assign(files.readings, { AMQP_URL, CONSUMPTION_LIMIT });
+  Object.assign(files.notifications, { JWT_PUBLIC_KEY, AMQP_URL });
+  if (!local) files.rabbitmq = 'default_user = smartwater\ndefault_pass = ' + password + '\n';
   return files;
 }

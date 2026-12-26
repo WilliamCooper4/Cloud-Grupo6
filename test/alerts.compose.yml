@@ -1,0 +1,37 @@
+name: smartwater-alerts-test
+services:
+  mongo:
+    image: mongo:7
+    tmpfs: [/data/db]
+  rabbitmq:
+    image: rabbitmq:4-alpine
+    volumes:
+      - ./rabbit-test.conf:/etc/rabbitmq/conf.d/90-smartwater.conf:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 3s
+      timeout: 10s
+      retries: 20
+  producer:
+    build: ../leituras-consumo
+    depends_on:
+      mongo: { condition: service_started }
+      rabbitmq: { condition: service_healthy }
+    volumes:
+      - ./alerts_producer.py:/app/check.py:ro
+    command: ["python", "check.py"]
+  check:
+    build:
+      context: ..
+      target: service
+      args:
+        DOMAIN: notificacoes-ocorrencias
+    depends_on:
+      producer: { condition: service_started }
+    volumes:
+      - ../scripts/alerts_check.mjs:/app/check.mjs:ro
+    command: ["node", "check.mjs"]
+networks:
+  default:
+    internal: true
+

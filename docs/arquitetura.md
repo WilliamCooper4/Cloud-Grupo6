@@ -2,8 +2,7 @@
 
 A SmartWater permite gerir locais, equipamentos e leituras de água.
 Os utilizadores consultam os seus locais. As equipas de manutenção
-gerem os contadores e as medições. O tratamento de avisos e tickets
-fica para a última fase.
+gerem os contadores e as medições. Os titulares consultam avisos e abrem tickets para a manutenção.
 
 ## Arquitetura atual
 
@@ -26,7 +25,9 @@ flowchart TB
   U --> A
   E --> B
   L --> D
-  N -. Futuro CRUD .-> F
+  N --> F
+  L -->|Consumo anormal| Q[RabbitMQ]
+  Q -->|Entrega assíncrona| N
   U --> M[Email e Cloudinary]
 ```
 
@@ -43,7 +44,7 @@ o pedido. O serviço de utilizadores assina tokens de acesso e trata os
 cookies de renovação. Os serviços protegidos repetem a validação. Os
 endpoints internos usam credenciais por par de serviços e redes overlay
 cifradas. Apenas o serviço proprietário consulta diretamente as suas coleções.
-Os pedidos de notificações ainda devolvem respostas provisórias.
+As notificações exigem JWT e filtram os dados pelo titular e perfil.
 
 Express permite reutilizar os controladores e modelos existentes. FastAPI
 usa Pydantic para validar leituras e PyMongo para persistência. A consulta
@@ -89,6 +90,41 @@ sequenceDiagram
   G-->>C: Estado e corpo
 ```
 
+### Avisos automáticos e ocorrências
+
+```mermaid
+sequenceDiagram
+  participant L as Leituras
+  participant E as Equipamentos
+  participant D as MongoDB
+  participant Q as RabbitMQ
+  participant N as Notificações
+  participant U as Titular via gateway
+  L->>E: Validar contador e obter titular do local
+  E-->>L: Existência e userId ou null
+  L->>D: Gravar leitura anormal com evento pendente
+  L->>Q: Publicar evento persistente
+  Q-->>L: Confirmar publicação
+  L->>D: Remover evento confirmado da leitura
+  Q->>N: Entregar evento
+  N->>D: Inserir aviso se ainda não existir
+  N-->>Q: Confirmar processamento
+  U->>N: GET /warnings
+  N-->>U: Avisos visíveis
+  U->>N: POST /tickets com warningId
+  N->>D: Verificar titular e criar ticket
+  N-->>U: 201 Created
+```
+
+A caixa de saída fica no próprio documento da leitura para que a marcação
+e o evento sejam gravados atomicamente. O publicador consulta até 100 pendências
+a cada dois segundos e tenta restabelecer a ligação após falhas. A fila durável
+`smartwater.consumo.anormal` distribui as mensagens pelas réplicas consumidoras.
+Usar o ID da leitura evita avisos simultâneos duplicados. O aviso conserva o
+primeiro valor publicado. Uma correção ou eliminação antes do envio pode substituir
+ou cancelar um evento pendente. Se o aviso for eliminado, uma reentrega pode recriá-lo.
+O broker único e o seu volume local ainda constituem um ponto único de falha.
+
 ### Disponibilidade e demonstração
 
 - Distribuir pelo menos duas réplicas de cada componente por nós diferentes, com capacidade de substituição. Prever três managers para tolerar a perda de um sem perder quórum. Verificar que as restrições de colocação permitem essa distribuição.
@@ -112,23 +148,23 @@ Avaliação do repositório local e da stack observada. Os elementos propostos a
 | Alínea | Estado | Evidência ou trabalho em falta |
 |---|---|---|
 | 1 | Parcial | Contexto e operações acima. Formalizar requisitos e critérios de aceitação por perfil. |
-| 2 | Parcial | Quatro domínios com imagens próprias. Finalizar notificações. |
+| 2 | Parcial | Quatro domínios com imagens próprias. Notificações com persistência e consumo assíncrono. |
 | 3 | Parcial | Publicar a versão reestruturada no GitHub. |
 | 4 | Implementado | Python e FastAPI para leituras, Node.js e Express nos restantes. |
-| 5 | Parcial | Camadas por domínio. Completar modelos e lógica das notificações. |
+| 5 | Implementado | Camadas por domínio. Notificações com rotas, controlador, serviços e modelos. |
 | 6 | Implementado | Acesso por conta de serviço no Atlas. |
-| 7 | Parcial | Concluir o CRUD de avisos e tickets. |
-| 8 | Parcial | Swagger público com GraphQL. Rever as operações provisórias ao concluir notificações. |
+| 7 | Implementado | CRUD de avisos e tickets validado em contentores isolados. |
+| 8 | Parcial | Swagger público com GraphQL. Avisos e tickets documentados em docs/notifications.js. |
 | 9 | Implementado | Registo, login, renovação e logout. Repetir demonstração com o novo JWT. |
 | 10 | Implementado | Consulta location em POST /graphql com JWT, filtros mensais e campos selecionáveis. |
 | 11 | Implementado | Apenas a porta 3000 está publicada. |
 | 12 | Parcial | Existem mensagens de consola. Falta logging correlacionado e documentado. |
 | 13 | Parcial | Acrescentar GET de contador, GET e PATCH de leitura, avisos e tickets à coleção. |
-| 14 | Implementado localmente | Dockerfile e stack com cinco serviços ativos num nó. |
+| 14 | Implementado localmente | Stack com RabbitMQ configurada. Falta validar o novo deploy no Swarm. |
 | 15 | Em falta | Um nó e uma réplica por serviço. Demonstrar redundância ponta a ponta. |
 | 16 | Parcial | Swarm permite ajustar réplicas. Registar ensaios de aumento e redução sob carga. |
 | 17 | Parcial | API Gateway, descoberta por DNS e chamadas HTTP síncronas. Analisar propagação de falhas. |
-| 18 | Parcial | Uma sequência proposta. Completar registo, login, equipamentos e ocorrências conforme a implementação final. |
+| 18 | Parcial | Sequências de leitura e avisos. Completar registo, login, equipamentos e resolução de tickets conforme a implementação final. |
 | 19 | Parcial | Definir metas mensuráveis e recolher resultados de disponibilidade, escala e observabilidade. |
 | 20 | Em falta | Comparar com o monólito e descrever a utilização de IA na refatoração, testes e documentação, incluindo validação humana. |
 | 21 | Parcial | README e código locais. Repetir instalação num ambiente limpo e verificar a publicação. |

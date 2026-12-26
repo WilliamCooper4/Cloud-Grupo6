@@ -22,7 +22,7 @@ for (const [role, domain] of Object.entries(domains)) {
 for (const [role, config] of Object.entries(files)) {
   const secret = 'smartwater_' + role + '_' + version;
   env[role.toUpperCase() + '_SECRET'] = secret;
-  docker(['secret', 'create', secret, '-'], JSON.stringify(config));
+  docker(['secret', 'create', secret, '-'], role === 'rabbitmq' ? config : JSON.stringify(config));
 }
 docker(['stack', 'deploy', ...(local ? ['--resolve-image', 'never'] : ['--with-registry-auth']),
   '-c', 'stack.yml', 'smartwater']);

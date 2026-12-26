@@ -139,9 +139,17 @@ test('Gateway, domain services and simulated readings endpoint', async t => {
     assert.equal((await post('/counters', { tipo: 'a', id_local: '1' })).status, 201);
   });
   await t.test('notifications and worker isolation', async () => {
-    assert.equal((await request(base + '/warnings')).status, 200);
-    assert.equal((await post('/tickets', {})).status, 501);
+    const { Warning, Ticket } = await import('../notificacoes-ocorrencias/models/avisos.models.js');
+    const headers = { authorization: 'Bearer ' + token };
+    t.mock.method(Warning, 'find', () => ({ sort: async () => [] }));
+    t.mock.method(Ticket, 'create', async data => data);
+    assert.equal((await request(base + '/warnings')).status, 401);
+    assert.equal((await request(base + '/warnings', { headers })).status, 200);
+    assert.equal((await post('/tickets', {})).status, 400);
+    const ticket = await post('/tickets', { titulo: 'Fuga', text: 'Verificar contador' });
+    assert.equal(ticket.status, 201);
+    assert.equal((await ticket.json()).data.userId, '1');
     process.env.NOTIFICATIONS_URL = 'http://127.0.0.1:1';
-    assert.equal((await request(base + '/warnings')).status, 503);
+    assert.equal((await request(base + '/warnings', { headers })).status, 503);
   });
 });

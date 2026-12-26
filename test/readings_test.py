@@ -40,6 +40,27 @@ class ReadingApi(unittest.TestCase):
         self.assertEqual(self.client.patch(path, headers=self.headers, json={"leitura": 10}).status_code, 200)
         self.assertEqual(self.client.delete(path, headers=self.headers).status_code, 200)
 
+    @patch("controllers.check_counter")
+    def test_alert_threshold_and_retry(self, check):
+        from alerts import publish_pending
+        from models import Reading
+        check.return_value = self.id
+        controller = Readings(self.db, self.config)
+        for value in (100, 101):
+            data = controller.create(Reading(leitura=value, id_contador=self.id))["data"]
+            self.assertEqual(data["Anomalo"], value > 100)
+            self.assertNotIn("pendingAlert", data)
+        event = controller.alert(self.id, self.id, 101, self.id)["pendingAlert"]
+        self.db.find.return_value.limit.return_value = [{"_id": ObjectId(self.id), "pendingAlert": event}]
+        channel = MagicMock()
+        channel.basic_publish.side_effect = ConnectionError
+        with self.assertRaises(ConnectionError):
+            publish_pending(self.db, channel)
+        self.db.update_one.assert_not_called()
+        channel.basic_publish.side_effect = None
+        publish_pending(self.db, channel)
+        self.db.update_one.assert_called_once()
+
     def test_isolation(self):
         self.assertEqual(self.client.get("/readings/" + self.id).status_code, 401)
         body = {"ids": [self.id]}

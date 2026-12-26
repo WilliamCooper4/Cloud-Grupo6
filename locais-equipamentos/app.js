@@ -16,9 +16,15 @@ function exists(key, lookup) {
     if (!process.env[key] || req.get('X-Service-Key') !== process.env[key]) return res.sendStatus(403);
     const id = req.body?.id;
     if (typeof id !== 'string' || !/^[a-f0-9]{24}$/i.test(id)) return res.sendStatus(400);
-    res.json({ exists: Boolean(await lookup(id)) });
+    const result = await lookup(id);
+    res.json({ exists: Boolean(result), ...(key === 'READINGS_LINK' && { userId: result?.userId ?? null }) });
   };
 }
 
 app.post('/internal/user-locations', exists('USERS_LINK', id => Local.exists({ userId: id })));
-app.post('/internal/counter', exists('READINGS_LINK', id => Counter.exists({ _id: id })));
+app.post('/internal/counter', exists('READINGS_LINK', async id => {
+  const counter = await Counter.findById(id).lean();
+  if (!counter) return null;
+  const local = /^[a-f0-9]{24}$/i.test(counter.id_local) ? await Local.findById(counter.id_local).lean() : null;
+  return { userId: local?.userId };
+}));

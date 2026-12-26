@@ -49,7 +49,7 @@ services:
   leituras-consumo:
     <<: *service
     image: ${READINGS_IMAGE}
-    networks: [readings, measurements]
+    networks: [readings, measurements, events]
     secrets:
       - source: readings_config
         target: config
@@ -62,10 +62,32 @@ services:
   notificacoes-ocorrencias:
     <<: *service
     image: ${NOTIFICATIONS_IMAGE}
-    networks: [alerts]
+    networks: [alerts, events]
     secrets:
       - source: notifications_config
         target: config
+
+  rabbitmq:
+    image: rabbitmq:4-alpine
+    hostname: rabbitmq
+    networks: [events]
+    volumes:
+      - rabbit_data:/var/lib/rabbitmq
+    secrets:
+      - source: rabbit_config
+        target: /etc/rabbitmq/conf.d/90-smartwater.conf
+    deploy:
+      replicas: 1
+      placement:
+        constraints: ["node.role == manager"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 30s
+      timeout: 15s
+      start_period: 30s
+
+volumes:
+  rabbit_data:
 
 networks:
   auth: &private
@@ -77,8 +99,12 @@ networks:
   equipment: *private
   user_checks: *private
   measurements: *private
+  events: *private
 
 secrets:
+  rabbit_config:
+    external: true
+    name: ${RABBITMQ_SECRET}
   gateway_config:
     external: true
     name: ${GATEWAY_SECRET}

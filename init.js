@@ -47,7 +47,7 @@ function forward(domain, req, res) {
 for (const [domain, prefixes] of Object.entries(domains)) {
   app.use(prefixes.map(prefix => '/' + prefix), (req, res, next) => {
     if (!req.originalUrl.startsWith('/')) return res.sendStatus(400);
-    const open = domain === 'notifications' || (domain === 'users' && req.method === 'POST'
+    const open = (domain === 'users' && req.method === 'POST'
       && /^\/(login|register|refresh|logout)\/?$/i.test(req.path));
     if (open) return next();
     verifyToken(req, res, next);
