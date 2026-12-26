@@ -1,0 +1,70 @@
+version: "3.8"
+
+x-worker: &worker
+  image: ${SMARTWATER_IMAGE:-smartwater:local}
+  command: ["node", "services/worker.js"]
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+  deploy:
+    replicas: 1
+    placement:
+      constraints: ["node.role == ${TASK_NODE_ROLE:-worker}"]
+
+services:
+  gateway:
+    image: ${SMARTWATER_IMAGE:-smartwater:local}
+    command: ["node", "--env-file=/run/secrets/gateway_env", "init.js"]
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      SWARM_MODE: "true"
+    ports:
+      - "3000:3000"
+    secrets:
+      - source: gateway_env_v2
+        target: gateway_env
+    networks: [auth, readings, alerts, equipment]
+    deploy:
+      replicas: 1
+      placement:
+        constraints: ["node.role == manager"]
+
+  utilizadores-auth:
+    <<: *worker
+    environment:
+      WORKER: utilizadores-auth
+    networks: [auth]
+
+  leituras-consumo:
+    <<: *worker
+    environment:
+      WORKER: leituras-consumo
+    networks: [readings]
+
+  notificacoes-ocorrencias:
+    <<: *worker
+    environment:
+      WORKER: notificacoes-ocorrencias
+    networks: [alerts]
+
+  locais-equipamentos:
+    <<: *worker
+    environment:
+      WORKER: locais-equipamentos
+    networks: [equipment]
+
+networks:
+  auth: &private
+    driver: overlay
+    driver_opts:
+      encrypted: "true"
+  readings: *private
+  alerts: *private
+  equipment: *private
+
+secrets:
+  gateway_env_v2:
+    file: ./.env

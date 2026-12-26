@@ -1,6 +1,7 @@
+import { runTask, WorkerUnavailable } from '../services/client.js';
 import {User, Local} from '../models/db.config.js';
 import jwt from 'jsonwebtoken';
-import bcrypt from 'bcryptjs';
+
 import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
 import nodemailer from "nodemailer";
@@ -17,12 +18,12 @@ export const LogIn = async (req, res, next) => {
   try {
     const { username, email, password } = req.body ?? {};
     if (!username || !password ){
-      res.status(400).json({ success: false, msg: "erro placeholder" })
+      return res.status(400).json({ success: false, msg: "Missing login credentials" })
     }
 
     let user = await User.findOne({ $or:[ {username}, {email} ] });
 
-    if (!user || !(await bcrypt.compare(password, user.password) ))
+    if (!user || !(await runTask('utilizadores-auth', 'compare', { password, hash: user.password }) ))
       return res.status(401).json({ success:false, msg:"Invalid credentials!" });
 
     const token = jwt.sign({ sub: user._id, accessAdmin: user.accessAdmin }, process.env.SECRET, {expiresIn: '1h'});
@@ -39,11 +40,12 @@ export const LogIn = async (req, res, next) => {
     res.status(200).json({ accessToken: token, refreshToken, userId: user._id });
 
   } catch(err) {
+    if (err instanceof WorkerUnavailable) return next(err);
     return res.status(400).json({success: false, msg: err.message});
   }
 };
 
-export const register = async (req, res) => {
+export const register = async (req, res, next) => {
   try {
     const { username, name, email, password } = req.body;
 
@@ -56,7 +58,8 @@ export const register = async (req, res) => {
 
     if (existingUser) return res.status(409).json({ success: false, msg: "Email or username already in use" });
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const hashedPassword = await runTask('utilizadores-auth', 'hash', { password });
+    const text = await runTask('notificacoes-ocorrencias', 'registered');
 
     if (req.file) {
     // upload image
@@ -94,13 +97,14 @@ export const register = async (req, res) => {
       from: process.env.EMAIL_USER,
       to: email, 
       subject: "Hi", 
-      text:"Register completed :)"
+      text
     });
 
     res.cookie('jwt', refreshToken, {httpOnly: true, sameSite: 'None', secure: true, maxAge: 3 * 24 * 60 * 60 * 1000});
 
     res.status(201).json({ accessToken: token, refreshToken, userId: user._id });
   } catch (err) {
+    if (err instanceof WorkerUnavailable) return next(err);
     if (err instanceof multer.MulterError)
       res.status(400).json({success: false, msg: "error in img upload"})
     if (err.name === "ValidationError") {
@@ -123,7 +127,7 @@ export const refresh = async (req, res, next) => {
     if (!user) return res.status(403).json({ message: "Refresh Token is invalid or revoked" });
 
 
-    const decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
+    jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
 
     const newAccessToken = jwt.sign(
       {sub: user._id, accessAdmin: user.accessAdmin}, 
@@ -133,6 +137,8 @@ export const refresh = async (req, res, next) => {
 
     res.json({ accessToken: newAccessToken });
   } catch (err) {
+    if (err instanceof jwt.JsonWebTokenError)
+      return res.status(401).json({ success: false, msg: "Refresh token expired or invalid" });
     res.status(400).json({success: false, msg: err.message })
   };
 };
@@ -145,7 +151,7 @@ export const logout = async (req, res, next) => {
 
     await User.updateOne({ refreshToken }, { $set: { refreshToken: null } });
     
-    res.clearCookie('refreshToken', refreshToken, { httpOnly: true, secure: true, sameSite: 'none'});
+    res.clearCookie('jwt', { httpOnly: true, secure: true, sameSite: 'none' });
 
     return res.json({ message: "Successful Logout" });
   } catch (err) {
@@ -203,6 +209,8 @@ export const PutUsersById = async (req, res, next) => {
       return res.status(403).json({success: false, msg: "Unauthorized: You can only update your own profile"});
     }
 
+    const text = await runTask('notificacoes-ocorrencias', 'updated');
+    if (password) user.password = await runTask('utilizadores-auth', 'hash', { password });
     let user_image = null;
     if (req.file) {
     // upload image
@@ -221,8 +229,6 @@ export const PutUsersById = async (req, res, next) => {
     // Atualizar campos permitidos a todos
     if (username) user.username = username;
     if (email) user.email = email;
-    if (password) user.password = await bcrypt.hash(password, 10);
-
     // Apenas adms podem alterar estes campos
     if (isAdmin === 'ADM') {
       if (active !== undefined) {
@@ -238,7 +244,7 @@ export const PutUsersById = async (req, res, next) => {
       from: process.env.EMAIL_USER,
       to: user.email, 
       subject: "Hi", 
-      text:"Profile chages completed :)"
+      text
     });
 
     await user.save();
@@ -247,6 +253,7 @@ export const PutUsersById = async (req, res, next) => {
     return res.json({success: true, msg: "User updated successfully", data: userWithoutPassword});
 
   } catch(err) {
+    if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       return res.status(400).json({success: false, msg: Object.values(err.errors).map(e => e.message)});
     }
@@ -280,20 +287,22 @@ export const DeleteUsers = async (req, res, next) => {
     if(local) 
       return res.status(403).json({success: false, msg: "Unauthorized: This user has locals. please disconect all this locals from the user"})
 
-    if (user.cloudinary_id) 
+    const text = await runTask('notificacoes-ocorrencias', 'deleted');
+    if (user.cloudinary_id)
         await cloudinary.uploader.destroy(user.cloudinary_id);
 
     await transporter.sendMail({
       from: process.env.EMAIL_USER,
       to: user.email, 
       subject: "Hi", 
-      text:"Good By :("
+      text
     });
 
     await User.findByIdAndDelete(id);
     return res.status(200).json({success: true, msg: "User deleted successfully"});
 
   } catch (err) {
+    if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       return res.status(400).json({success: false, msg: Object.values(err.errors).map(e => e.message)});
     }

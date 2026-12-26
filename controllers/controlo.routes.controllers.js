@@ -1,3 +1,4 @@
+import { runTask, WorkerUnavailable } from '../services/client.js';
 import {Counter, Controlo, Local, Leitura} from '../models/db.config.js'
 import mongoose from 'mongoose';
 
@@ -14,13 +15,13 @@ export const AddControlo = async (req, res, next) => {
       return res.status(403).json({success: false, msg: "Unauthorized: You can't add controllers"});
     };
 
-    if (!controllerId) controllerId = null;
-
-    const NC = await Controlo.create({nome, local, domain, controllerId});
+    const data = await runTask('locais-equipamentos', 'controller', { nome, local, domain, controllerId });
+    const NC = await Controlo.create(data);
 
     return res.status(201).json({ success: true, msg: "Controller was registered successfully!", data: NC });
 
   } catch(err) {
+    if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       return res.status(400).json({success: false, msg: Object.values(err.errors).map(e => e.message)});
     }

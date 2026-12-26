@@ -1,3 +1,4 @@
+import { runTask, WorkerUnavailable } from '../services/client.js';
 import { Counter, Leitura } from "../models/db.config.js";
 const allowedRoles = ['ADM', 'MNT'];
 
@@ -12,16 +13,13 @@ export const AddCounter = async (req, res, next) => {
       return res.status(403).json({success: false, msg: "Unauthorized: You can't add controllers"});
 
 
-    if ( !id_controlo && !id_local || id_local && id_controlo )
-      return res.status(400).json({success: false, msg: "BAD Request: You can only have one id"})
-
-    if (!tipo)
-      return res.status(400).json({success: false, msg: "BAD Request: We need to submit one type"})
-
-    const submit = await Counter.create({tipo, id_controlo, id_local})
+    const result = await runTask('locais-equipamentos', 'counter', { tipo, id_local, id_controlo });
+    if (result.error) return res.status(400).json({ success: false, msg: result.error });
+    const submit = await Counter.create(result.data);
     return res.status(201).json({ success: true, msg: "Counter added successfully", data: submit });
 
   } catch(err) {
+    if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       const errorMessages = Object.values(err.errors).map(e => e.message);
       res.status(400).json({ success: false, msg: errorMessages });
@@ -49,23 +47,14 @@ export const EditCounter = async (req, res, next) => {
     const counter = await Counter.findById(_id);
     if (!counter) return res.status(404).json({success: false, msg: "Counter not found"});
 
-    if ( id_local && id_controlo )
-      return res.status(400).json({success: false, msg: "BAD Request: You can only have one id"})
-
-    if(tipo) counter.tipo = tipo;
-    if(id_controlo) {
-      counter.id_controlo = id_controlo;
-      counter.id_local = null;
-    };
-    if(id_local) {
-      counter.id_local = id_local;
-      counter.id_controlo = null;
-    };
-
+    const result = await runTask('locais-equipamentos', 'counter', { tipo, id_local, id_controlo, editing: true });
+    if (result.error) return res.status(400).json({ success: false, msg: result.error });
+    counter.set(result.data);
     const submit = await counter.save();
     return res.json({success: true, msg: "counter updated successfully", data: submit});
 
   } catch(err) {
+    if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       const errorMessages = Object.values(err.errors).map(e => e.message);
       res.status(400).json({ success: false, msg: errorMessages });

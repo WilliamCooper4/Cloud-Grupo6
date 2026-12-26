@@ -1,10 +1,11 @@
+import { runTask, WorkerUnavailable } from '../services/client.js';
 import { Leitura, Counter } from "../models/db.config.js";
 
 const allowedRoles = ['ADM', 'MNT'];
 
 export const AddLeitura = async (req, res, next) => {
   try {
-    const { leitura, id_contador } = req.body;
+    const { leitura, id_contador } = req.body ?? {};
     const requestingUser = req.user;
 
     const isAdmin = requestingUser.accessAdmin;
@@ -12,18 +13,18 @@ export const AddLeitura = async (req, res, next) => {
     if (!allowedRoles.includes(isAdmin))
       return res.status(403).json({success: false, msg: "Unauthorized: You can't add controllers"});
 
-    if (!id_contador) return res.status(400).json({success: false, msg: "Id not found"});
+    const result = await runTask('leituras-consumo', 'reading', { leitura, id_contador });
+    if (result.error) return res.status(400).json({ success: false, msg: result.error });
 
     const counter = await Counter.findById(id_contador);
     if (!counter) return res.status(404).json({success: false, msg: "Counter not found"});
 
-    if (!leitura) return res.status(400).json({success: false, msg: "Leitura is required"});
-
-    const NL = await Leitura.create({ leitura, id_contador })
+    const NL = await Leitura.create(result.data)
 
     return res.status(201).json({success: true, msg: "Leitura added", data: NL})
 
   } catch(err) {
+    if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       const errorMessages = Object.values(err.errors).map(e => e.message);
       res.status(400).json({ success: false, msg: errorMessages });

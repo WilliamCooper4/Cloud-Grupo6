@@ -1,12 +1,14 @@
 import express from 'express';
+import { mountDocs } from './docs/openapi.js';
+import { WorkerUnavailable } from './services/client.js';
 import helmet from 'helmet';
 import 'dotenv/config';
 import cors from 'cors';
-import ratelimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import cookieParser from 'cookie-parser';
 import { v2 as cloudinary } from 'cloudinary';
 
-const limiter= ratelimit({
+const limiter= rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 100,
   message: "Too many requests, try again later"
@@ -47,6 +49,7 @@ app.use((err, req, res, next) => {
 });
 
 app.use(limiter);
+mountDocs(app);
 
 app.use('/users', usersRouter);
 app.use('/locations', locationsRouter);
@@ -60,6 +63,11 @@ app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
 
-app.listen(port, host, () => {
+app.use((err, req, res, next) => {
+  if (!(err instanceof WorkerUnavailable)) return next(err);
+  res.status(503).json({ success: false, msg: err.message });
+});
+
+export default app.listen(port, host, () => {
   console.log(`App listening at http://${host}:${port}`);
 });

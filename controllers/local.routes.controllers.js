@@ -1,4 +1,4 @@
-import { withTagName } from 'selenium-webdriver';
+import { runTask, WorkerUnavailable } from '../services/client.js';
 import {Local, Counter, Leitura} from '../models/db.config.js';
 import mongoose from 'mongoose';
 
@@ -15,11 +15,12 @@ export const AddLocal = async (req, res, next) => {
       return res.status(403).json({success: false, msg: "Unauthorized: You can't add controllers"});
     };
 
-    const loc = await Local.create({nome, local, domain, userId, controllerId});
+    const loc = await Local.create(await runTask('locais-equipamentos', 'location', { nome, local, domain, userId, controllerId }));
     
     return res.status(201).json({ success: true, msg: "Controller was registered successfully!", creat: loc});
 
   } catch(err) {
+    if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       return res.status(400).json({success: false, msg: Object.values(err.errors).map(e => e.message)});
     }
@@ -85,17 +86,10 @@ export const GetLocalById = async (req, res, next) => {
     const _id = requestingUser.sub || requestingUser._id;
     const isAdmin = requestingUser.accessAdmin;
 
-    console.log(month, year);
-
-    const today = new Date();
-    const lastMonth = today.getMonth() === 0 ? 12 : today.getMonth();
-    const lastYear = today.getMonth() === 0 ? today.getFullYear() - 1 : today.getFullYear();
-
-    month = month ? parseInt(month) : lastMonth;
-    year = year ? parseInt(year) : lastYear;
-
-    const startDate = new Date(year, month - 1, 1).toISOString();  // primeiro dia do mês
-    const endDate = new Date(year, month, 1).toISOString();
+    const period = await runTask('leituras-consumo', 'period', { month, year });
+    if (period.error) return res.status(400).json({ success: false, msg: period.error });
+    const startDate = new Date(period.start);
+    const endDate = new Date(period.end);
 
     if (!_id) return res.status(400).json({success: false, msg: "Id not found"});
 
@@ -145,6 +139,7 @@ export const GetLocalById = async (req, res, next) => {
 
     res.json({success: true, data: local[0]});
   } catch(err) {
+    if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "CastError" && err.kind === "ObjectId")
       return res.status(400).json({success: false, msg: "Invalid ID"});
     return res.status(400).json({success: false, msg: err.message});
