@@ -1,11 +1,13 @@
 import { application } from '../shared/server.js';
 import locations from './routes/locations.js';
+import graphql from './routes/graphql.js';
 import controllers from './routes/controllers.js';
 import counters from './routes/counters.js';
 import { Local, Counter } from './models/index.js';
 
 export const app = application();
 app.use('/locations', locations);
+app.use('/graphql', graphql);
 app.use('/controllers', controllers);
 app.use('/counters', counters);
 

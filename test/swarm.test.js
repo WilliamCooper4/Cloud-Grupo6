@@ -37,7 +37,7 @@ test('Gateway, domain services and simulated readings endpoint', async t => {
   const base = 'http://127.0.0.1:' + gateway.address().port;
   await t.test('Swagger UI and OpenAPI cover the public Express routes', async () => {
     const groups = {
-      users: ['users'], equipment: ['locations', 'controllers', 'counters'],
+      users: ['users'], equipment: ['locations', 'controllers', 'counters', 'graphql'],
       readings: ['readings'], notifications: ['tickets', 'warnings']
     };
     const all = [];
@@ -71,7 +71,7 @@ test('Gateway, domain services and simulated readings endpoint', async t => {
       assert.deepEqual(operations.sort(), expected.sort());
     }
   });
-  const { Counter } = await import('../locais-equipamentos/models/index.js');
+  const { Counter, Local } = await import('../locais-equipamentos/models/index.js');
   const { User } = await import('../utilizadores-auth/models/index.js');
   t.mock.method(Counter, 'create', async data => data);
   const password = 'example-password';
@@ -114,6 +114,25 @@ test('Gateway, domain services and simulated readings endpoint', async t => {
     t.mock.method(Counter, 'find', () => ({ select: () => ({ lean: async () => [{ _id: 'abc' }] }) }));
     const rows = await equipment.withReadings({ id_local: 'site' });
     assert.equal(rows[0].leituras[0].leitura, 0);
+  });
+  await t.test('GraphQL via gateway checks JWT, ownership, period and selection', async ctx => {
+    const id = '000000000000000000000001';
+    const query = 'query Site($id: ID!, $month: Int) { location(id: $id, month: $month) { nome contadores { id leituras { leitura } } } }';
+    const body = { query, variables: { id, month: 3 } };
+    ctx.mock.method(Local, 'findById', () => ({ lean: async () => ({ nome: 'Casa', userId: '2' }) }));
+    ctx.mock.method(Counter, 'find', () => ({ select: () => ({ lean: async () => [{ _id: 'abc' }] }) }));
+    assert.equal((await request(base + '/graphql', { method: 'POST' })).status, 401);
+    const asUser = sub => request(base + '/graphql', {
+      method: 'POST', body: JSON.stringify(body),
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' +
+        jwt.sign({ sub }, process.env.JWT_PRIVATE_KEY, { algorithm: 'RS256' }) }
+    }).then(r => r.json());
+    assert.equal((await asUser('3')).errors[0].extensions.code, 'FORBIDDEN');
+    const expected = { data: { location: { nome: 'Casa', contadores: [{ id: 'abc', leituras: [{ leitura: 0 }] }] } } };
+    assert.deepEqual(await asUser('2'), expected);
+    assert.deepEqual(await (await post('/graphql', body)).json(), expected);
+    const bad = await post('/graphql', { query, variables: { id, month: 13 } });
+    assert.equal((await bad.json()).errors[0].extensions.code, 'BAD_USER_INPUT');
   });
   await t.test('counter must belong to exactly one site or controller', async () => {
     assert.equal((await post('/counters', { tipo: 'a', id_local: '1', id_controlo: '2' })).status, 400);

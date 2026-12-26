@@ -82,7 +82,7 @@ export const GetLocalById = async (req, res, next) => {
     const { id } = req.params;
     const local = await Local.findById(id).lean();
     if (!local) return res.status(404).json({ success: false, msg: 'Local not found' });
-    if (!allowedRoles.includes(req.user.accessAdmin) && req.user.sub !== local.userId)
+    if (!equipment.canReadLocation(req.user, local))
       return res.status(403).json({ success: false, msg: 'Unauthorized' });
     const { month, year } = req.query;
     const contadores = await equipment.withReadings({ id_local: id }, { monthly: true, month, year });

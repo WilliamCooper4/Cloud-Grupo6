@@ -2,6 +2,9 @@ import { Counter } from '../models/index.js';
 import { internal } from '../../shared/internal.js';
 
 export default {
+  canReadLocation(user, location) {
+    return ['ADM', 'MNT'].includes(user.accessAdmin) || user.sub === location.userId;
+  },
   async withReadings(filter, options = {}) {
     const counters = await Counter.find(filter).select('-id_local -id_controlo -__v').lean();
     if (!counters.length) return [];

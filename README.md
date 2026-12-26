@@ -22,6 +22,25 @@ O swagger-jsdoc lê `*/routes/*.js` quando o gateway arranca.
 Ao alterar rotas, atualizar as anotações e `docs/components.js`.
 O serviço FastAPI também gera a sua própria especificação interna.
 
+## GraphQL no serviço de locais e equipamentos
+
+Importar [a coleção de exemplo](docs/SmartWater-GraphQL.postman_collection.json)
+no Postman. Definir localmente `accessToken` com o JWT do login, sem o prefixo
+Bearer, e `locationId` com o ID de um local obtido em `GET /locations`.
+Também é possível usar o Swagger em Locais. O gateway recebe
+`POST http://localhost:3000/graphql` com autorização Bearer e corpo JSON.
+
+```json
+{
+  "query": "query Local($id: ID!, $month: Int, $year: Int) { location(id: $id, month: $month, year: $year) { nome contadores { id tipo leituras { leitura createdAt } } } }",
+  "variables": { "id": "000000000000000000000001", "month": 3, "year": 2026 }
+}
+```
+
+Substituir o ID de exemplo. Sem mês e ano, a consulta usa o mês anterior
+em UTC. Apenas o proprietário, ADM e MNT podem consultar o local.
+Verificar também `errors` no corpo de respostas HTTP 200.
+
 ## Configuração
 
 Usar Node.js 24 ou superior. Criar um ficheiro local `.env` na raiz.

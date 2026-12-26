@@ -11,7 +11,7 @@ fica para a última fase.
 flowchart TB
   C[Cliente HTTP] -->|porta 3000| G["Gateway · Express<br/>JWT, CORS, limites, Swagger"]
   G -->|/users| U[Utilizadores · Express]
-  G -->|/locations /controllers /counters| E[Equipamentos · Express]
+  G -->|/locations /controllers /counters /graphql| E[Equipamentos · Express e Apollo Server]
   G -->|/readings| L[Leituras · FastAPI]
   G -->|/warnings /tickets| N[Notificações · Express]
   U -->|Verificar locais antes da eliminação| E
@@ -52,6 +52,15 @@ uma chamada por contador. A falha de leituras pode impedir consultas
 detalhadas e eliminações relacionadas, mantendo disponível a autenticação.
 As eliminações em cascata atravessam serviços sem transação distribuída.
 Uma falha parcial ou uma escrita concorrente pode exigir reconciliação.
+
+### GraphQL
+
+O serviço de locais e equipamentos expõe a consulta `location` pelo gateway.
+O cliente escolhe os campos do local, contadores e leituras numa só operação.
+Se pedir apenas dados do local, o serviço dispensa a chamada a Leituras.
+Ao pedir contadores, reutiliza a consulta mensal em lote da API REST.
+Se Leituras estiver indisponível, GraphQL pode devolver os dados do local
+com `contadores` a null e um erro. As operações REST continuam disponíveis.
 
 ### Sequência de criação de uma leitura
 
@@ -109,9 +118,9 @@ Avaliação do repositório local e da stack observada. Os elementos propostos a
 | 5 | Parcial | Camadas por domínio. Completar modelos e lógica das notificações. |
 | 6 | Implementado | Acesso por conta de serviço no Atlas. |
 | 7 | Parcial | Concluir o CRUD de avisos e tickets. |
-| 8 | Parcial | Swagger público com 35 operações. Rever as provisórias ao concluir notificações. |
+| 8 | Parcial | Swagger público com GraphQL. Rever as operações provisórias ao concluir notificações. |
 | 9 | Implementado | Registo, login, renovação e logout. Repetir demonstração com o novo JWT. |
-| 10 | Em falta | As dependências GraphQL estão instaladas. Falta uma consulta funcional. |
+| 10 | Implementado | Consulta location em POST /graphql com JWT, filtros mensais e campos selecionáveis. |
 | 11 | Implementado | Apenas a porta 3000 está publicada. |
 | 12 | Parcial | Existem mensagens de consola. Falta logging correlacionado e documentado. |
 | 13 | Parcial | Acrescentar GET de contador, GET e PATCH de leitura, avisos e tickets à coleção. |

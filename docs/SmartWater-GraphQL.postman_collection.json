@@ -1,0 +1,49 @@
+{
+  "info": {
+    "name": "SmartWater GraphQL",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "locationId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Consultar local com contadores e leituras",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/graphql",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{accessToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"query\": \"query Local($id: ID!) { location(id: $id) { nome contadores { id tipo leituras { leitura createdAt } } } }\",\n  \"variables\": {\n    \"id\": \"{{locationId}}\"\n  }\n}"
+        }
+      }
+    }
+  ]
+}

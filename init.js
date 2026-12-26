@@ -14,7 +14,7 @@ app.get('/health', (req, res) => res.sendStatus(200));
 mountDocs(app);
 
 const domains = {
-  users: ['users'], equipment: ['locations', 'counters', 'controllers'],
+  users: ['users'], equipment: ['locations', 'counters', 'controllers', 'graphql'],
   readings: ['readings'], notifications: ['tickets', 'warnings']
 };
 
