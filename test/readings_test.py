@@ -1,3 +1,6 @@
+from observability import http_logging, logger
+from pymongo.errors import OperationFailure
+import json
 import unittest
 from unittest.mock import MagicMock, patch
 from fastapi import FastAPI
@@ -17,12 +20,32 @@ class ReadingApi(unittest.TestCase):
         self.config = {"JWT_PUBLIC_KEY": key.public_key(), "READINGS_LINK": "test"}
         self.db = MagicMock()
         app = FastAPI()
+        app.middleware("http")(http_logging)
         for router in routes(Readings(self.db, self.config), self.config):
             app.include_router(router)
         self.client = TestClient(app)
         claims = {"sub": "1", "exp": int(time.time()) + 60, "accessAdmin": "ADM"}
         self.headers = {"authorization": "Bearer " + jwt.encode(claims, key, algorithm="RS256")}
         self.id = str(ObjectId())
+
+    @patch("services.httpx.post")
+    def test_logging(self, post):
+        rid = "11111111-2222-4333-8444-555555555555"
+        headers = {**self.headers, "X-Request-ID": rid}
+        self.config["EQUIPMENT_URL"] = "http://equipment"
+        post.return_value.json.return_value = {"exists": True}
+        self.db.insert_one.side_effect = OperationFailure("private-detail")
+        with self.assertLogs(logger, level="INFO") as logs:
+            response = self.client.post("/readings?key=private-detail", headers=headers,
+                                        json={"leitura": 1, "id_contador": self.id})
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.headers["X-Request-ID"], rid)
+        self.assertEqual(post.call_args.kwargs["headers"]["X-Request-ID"], rid)
+        entries = [json.loads(record.getMessage()) for record in logs.records]
+        self.assertEqual([entry["event"] for entry in entries], ["database.error", "http.request"])
+        self.assertTrue(all(entry["requestId"] == rid for entry in entries))
+        self.assertNotIn("private-detail", str(entries))
+        self.assertNotIn(self.id, str(entries))
 
     @patch("controllers.check_counter")
     def test_crud(self, check):

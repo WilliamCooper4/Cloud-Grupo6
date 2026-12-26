@@ -1,5 +1,5 @@
 import json
-import logging
+from observability import log
 import pika
 
 QUEUE = "smartwater.consumo.anormal"
@@ -30,7 +30,7 @@ def publish_loop(collection, config, stop):
                 publish_pending(collection, channel)
                 connection.sleep(2)
         except Exception as error:
-            logging.warning("Alert publisher retry: %s", type(error).__name__)
+            log("WARN", "alert.publisher.retry", errorType=type(error).__name__)
             stop.wait(5)
         finally:
             if connection and connection.is_open:

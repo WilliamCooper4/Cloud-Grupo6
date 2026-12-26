@@ -1,3 +1,4 @@
+import { databaseError } from '../../shared/logging.js';
 import equipment from '../services/locais-equipamentos.js';
 import { WorkerUnavailable } from '../../shared/internal.js';
 import {Local} from '../models/index.js';
@@ -20,6 +21,7 @@ export const AddLocal = async (req, res, next) => {
     return res.status(201).json({ success: true, msg: "Controller was registered successfully!", creat: loc});
 
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       return res.status(400).json({success: false, msg: Object.values(err.errors).map(e => e.message)});
@@ -66,6 +68,7 @@ export const EditLocal = async (req, res, next) => {
     return res.json({success: true, msg: "Local updated successfully", data: localF.toObject()});
 
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       return res.status(400).json({success: false, msg: Object.values(err.errors).map(e => e.message)});
@@ -89,6 +92,7 @@ export const GetLocalById = async (req, res, next) => {
     const { nome, domain } = local;
     res.json({ success: true, data: { nome, local: local.local, domain, contadores } });
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "CastError" && err.kind === "ObjectId")
       return res.status(400).json({success: false, msg: "Invalid ID"});
@@ -137,6 +141,7 @@ export const GetyourLocals = async (req, res, next) => {
     };
     return res.status(200).json({success:true, data:resp})
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       return res.status(400).json({success: false, msg: Object.values(err.errors).map(e => e.message)});
@@ -171,6 +176,7 @@ export const DeleteLocals = async (req, res, next) => {
 
     return res.status(200).json({success: true, msg: "Local and related data deleted successfully"});
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "CastError" && err.kind === "ObjectId")
       return res.status(400).json({success: false, msg: "Invalid ID"});

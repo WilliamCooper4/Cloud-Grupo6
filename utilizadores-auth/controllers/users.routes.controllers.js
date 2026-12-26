@@ -1,3 +1,4 @@
+import { databaseError } from '../../shared/logging.js';
 import auth from '../services/utilizadores-auth.js';
 import { internal, WorkerUnavailable } from '../../shared/internal.js';
 import {User} from '../models/index.js';
@@ -42,6 +43,7 @@ export const LogIn = async (req, res, next) => {
     res.status(200).json({ accessToken: token, refreshToken, userId: user._id });
 
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     return res.status(400).json({success: false, msg: err.message});
   }
@@ -108,6 +110,7 @@ export const register = async (req, res, next) => {
 
     res.status(201).json({ accessToken: token, refreshToken, userId: user._id });
   } catch (err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err instanceof multer.MulterError)
       res.status(400).json({success: false, msg: "error in img upload"})
@@ -140,6 +143,7 @@ export const refresh = async (req, res, next) => {
 
     res.json({ accessToken: newAccessToken });
   } catch (err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err instanceof jwt.JsonWebTokenError)
       return res.status(401).json({ success: false, msg: "Refresh token expired or invalid" });
@@ -159,6 +163,7 @@ export const logout = async (req, res, next) => {
 
     return res.json({ message: "Successful Logout" });
   } catch (err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     res.status(400).json({success: false, msg: err.message })
   };
@@ -183,6 +188,7 @@ export const GetUsersById = async (req, res, next) => {
     if (!user) return res.status(404).json({success: false, msg: "User not found"});
     return res.json({success: true, data: user});
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       return res.status(400).json({success: false, msg: Object.values(err.errors).map(e => e.message)});
@@ -258,6 +264,7 @@ export const PutUsersById = async (req, res, next) => {
     return res.json({success: true, msg: "User updated successfully", data: userWithoutPassword});
 
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       return res.status(400).json({success: false, msg: Object.values(err.errors).map(e => e.message)});
@@ -307,6 +314,7 @@ export const DeleteUsers = async (req, res, next) => {
     return res.status(200).json({success: true, msg: "User deleted successfully"});
 
   } catch (err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       return res.status(400).json({success: false, msg: Object.values(err.errors).map(e => e.message)});
@@ -337,6 +345,7 @@ export const GetAllUsers = async (req, res, next) => {
     const UserList = await User.find({}).select('-password -refreshToken -__v').skip(skip).limit(limit);
     res.status(200).json({ success: true, data: UserList, total, page, totalPages: Math.ceil(total / limit) });;
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     return res.status(400).json({success: false, msg: err.message});
   }

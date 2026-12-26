@@ -1,3 +1,4 @@
+import { databaseError } from '../../shared/logging.js';
 import equipment from '../services/locais-equipamentos.js';
 import { WorkerUnavailable } from '../../shared/internal.js';
 import {Controlo, Local} from '../models/index.js'
@@ -21,6 +22,7 @@ export const AddControlo = async (req, res, next) => {
     return res.status(201).json({ success: true, msg: "Controller was registered successfully!", data: NC });
 
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       return res.status(400).json({success: false, msg: Object.values(err.errors).map(e => e.message)});
@@ -45,6 +47,7 @@ export const GetControloWithRelations = async (req, res, next) => {
     ]);
     res.json({ success: true, data: [{ ...controller, contadores, locais, controlos_filhos }] });
   } catch (err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       return res.status(400).json({success: false, msg: Object.values(err.errors).map(e => e.message)});
@@ -83,6 +86,7 @@ export const EditControlo = async (req, res, next) => {
     return res.json({success: true, msg: "Controll updated successfully", data: controll.toObject()});
 
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       return res.status(400).json({success: false, msg: Object.values(err.errors).map(e => e.message)});
@@ -121,6 +125,7 @@ export const DeleteControler = async (req, res, next) => {
     return res.status(200).json({success: true, msg: "Local and related data deleted successfully"});
 
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "CastError" && err.kind === "ObjectId")
       return res.status(400).json({success: false, msg: "Invalid ID"});
@@ -164,6 +169,7 @@ export const GetAllControlos = async (req, res, next) => {
       res.json({ success: true, data: controloList });
 
     } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     return res.status(400).json({ success: false, msg: err.message });
     }

@@ -5,7 +5,7 @@ import controllers from './routes/controllers.js';
 import counters from './routes/counters.js';
 import { Local, Counter } from './models/index.js';
 
-export const app = application();
+export const app = application('locais-equipamentos');
 app.use('/locations', locations);
 app.use('/graphql', graphql);
 app.use('/controllers', controllers);

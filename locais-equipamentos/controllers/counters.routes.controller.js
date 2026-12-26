@@ -1,3 +1,4 @@
+import { databaseError } from '../../shared/logging.js';
 import equipment from '../services/locais-equipamentos.js';
 import { WorkerUnavailable } from '../../shared/internal.js';
 import { Counter } from "../models/index.js";
@@ -27,6 +28,7 @@ export const AddCounter = async (req, res, next) => {
     return res.status(201).json({ success: true, msg: "Counter added successfully", data: submit });
 
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       const errorMessages = Object.values(err.errors).map(e => e.message);
@@ -62,6 +64,7 @@ export const EditCounter = async (req, res, next) => {
     return res.json({success: true, msg: "counter updated successfully", data: submit});
 
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "ValidationError") {
       const errorMessages = Object.values(err.errors).map(e => e.message);
@@ -97,6 +100,7 @@ export const DeleteCounter = async (req, res, next) => {
     res.status(200).json({success: true, msg: "Deleted"})
 
   } catch(err) {
+    databaseError(err);
     if (err instanceof WorkerUnavailable) return next(err);
     if (err.name === "CastError" && err.kind === "ObjectId") {
       return res.status(400).json({success: false, msg: "Invalid ID"});

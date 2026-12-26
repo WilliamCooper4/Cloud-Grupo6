@@ -1,6 +1,7 @@
 import os
 from contextlib import asynccontextmanager
 from threading import Event, Thread
+from observability import http_logging
 from alerts import publish_loop
 import json
 from pathlib import Path
@@ -31,6 +32,7 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan, title="SmartWater · Leituras", redirect_slashes=False)
+app.middleware("http")(http_logging)
 for router in routes(Readings(collection, config), config):
     app.include_router(router)
 

@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY middlewares/auth.middlewares.js ./middlewares/
-COPY shared/config.js ./shared/
+COPY shared/config.js shared/logging.js ./shared/
 USER node
 
 FROM base AS service

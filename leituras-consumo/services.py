@@ -1,6 +1,7 @@
 from datetime import datetime, timezone, timedelta
 from fastapi import HTTPException
 from bson import ObjectId
+from observability import log, request_id
 import httpx
 import jwt
 
@@ -25,10 +26,13 @@ def object_id(value):
 def check_counter(config, counter):
     try:
         response = httpx.post(config["EQUIPMENT_URL"] + "/internal/counter",
-                              headers={"X-Service-Key": config["READINGS_LINK"]},
+                              headers={"X-Service-Key": config["READINGS_LINK"],
+                                       "X-Request-ID": request_id.get() or ""},
                               json={"id": counter}, timeout=5, trust_env=False)
         response.raise_for_status()
-    except httpx.HTTPError:
+    except httpx.HTTPError as error:
+        log("ERROR", "upstream.error", domain="equipment", errorType=type(error).__name__,
+            status=getattr(getattr(error, "response", None), "status_code", None))
         raise HTTPException(503, "Equipment unavailable")
     data = response.json()
     if not data["exists"]:

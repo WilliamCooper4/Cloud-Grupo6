@@ -10,7 +10,7 @@ for (const [role, config] of Object.entries(configs(true))) {
   const path = '.runtime/' + role + '.json';
   writeFileSync(path, JSON.stringify(config), { mode: 0o600 });
   const python = role === 'readings';
-  const args = python ? ['-m', 'uvicorn', 'main:app', '--app-dir', 'leituras-consumo',
+  const args = python ? ['-m', 'uvicorn', 'main:app', '--no-access-log', '--app-dir', 'leituras-consumo',
     '--host', '127.0.0.1', '--port', config.PORT] : [role === 'gateway' ? 'init.js' : 'shared/entry.js'];
   const child = spawn(python ? 'python' : process.execPath, args, {
     env: { ...process.env, CONFIG_FILE: path, DOMAIN: domains[role] }, stdio: 'inherit'

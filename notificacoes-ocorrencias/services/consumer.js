@@ -1,3 +1,4 @@
+import { log } from '../../shared/logging.js';
 import amqp from 'amqplib';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,7 +13,7 @@ export async function consume(url) {
       connection = await amqp.connect(url, { timeout: 8000 });
       connection.on('error', () => connection.close().catch(() => {}));
       const channel = await connection.createChannel();
-      channel.on('error', () => console.warn('RabbitMQ channel error'));
+      channel.on('error', () => log('ERROR', 'rabbitmq.channel.error'));
       const closed = once(channel, 'close').catch(() => {});
       await channel.assertQueue(queue, { durable: true });
       await channel.prefetch(1);
@@ -24,14 +25,15 @@ export async function consume(url) {
           else channel.reject(message, false);
         } catch (error) {
           const retry = !(error instanceof SyntaxError);
-          console.warn('Alert processing failed', error.name);
+          log('ERROR', 'alert.failed', { errorType: error.name, retry });
           if (retry) await delay(3000);
           try { channel.nack(message, false, retry); } catch { /* Requeued on disconnect. */ }
         }
       });
       await closed;
+      log('WARN', 'rabbitmq.disconnected');
     } catch (error) {
-      console.warn('RabbitMQ reconnect', error.code || error.name);
+      log('WARN', 'rabbitmq.retry', { errorType: error.name });
     } finally {
       if (connection) await connection.close().catch(() => {});
     }

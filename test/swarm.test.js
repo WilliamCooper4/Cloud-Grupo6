@@ -19,7 +19,9 @@ test('Gateway, domain services and simulated readings endpoint', async t => {
   });
   const readings = express();
   readings.use(express.json());
+  let internalId;
   readings.post('/internal/query', (req, res) => {
+    internalId = req.get('X-Request-ID');
     if (req.get('X-Service-Key') !== 'readings-test') return res.sendStatus(403);
     res.json({ [req.body.ids[0]]: [{ leitura: 0 }] });
   });
@@ -35,6 +37,26 @@ test('Gateway, domain services and simulated readings endpoint', async t => {
   t.after(() => gateway.close());
   if (!gateway.listening) await once(gateway, 'listening');
   const base = 'http://127.0.0.1:' + gateway.address().port;
+  await t.test('Logs correlate requests without exposing client data', async ctx => {
+    const entries = [];
+    ctx.mock.method(console, 'log', line => entries.push(JSON.parse(line)));
+    const options = { method: 'POST', headers: {
+      'X-Request-ID': '11111111-2222-4333-8444-555555555555',
+      'Content-Type': 'application/json', Cookie: 'private-value'
+    }, body: JSON.stringify({ password: 'private-value' }) };
+    const responses = await Promise.all([1, 2].map(() => request(base + '/users/login?q=private-value', options)));
+    const ids = responses.map(response => response.headers.get('X-Request-ID'));
+    assert.notEqual(ids[0], ids[1]);
+    for (const id of ids) {
+      assert.ok(id && id !== options.headers['X-Request-ID']);
+      const events = entries.filter(entry => entry.requestId === id);
+      assert.deepEqual(events.map(entry => entry.service).sort(), ['gateway', 'utilizadores-auth']);
+      assert.ok(events.every(e => e.level === 'WARN' && e.event === 'auth.denied' &&
+        e.durationMs >= 0 && e.route === '/users/login' && e.status === 400));
+    }
+    assert.ok(!JSON.stringify(entries).includes('private-value'));
+  });
+
   await t.test('Swagger UI and OpenAPI cover the public Express routes', async () => {
     const groups = {
       users: ['users'], equipment: ['locations', 'controllers', 'counters', 'graphql'],
@@ -130,7 +152,10 @@ test('Gateway, domain services and simulated readings endpoint', async t => {
     assert.equal((await asUser('3')).errors[0].extensions.code, 'FORBIDDEN');
     const expected = { data: { location: { nome: 'Casa', contadores: [{ id: 'abc', leituras: [{ leitura: 0 }] }] } } };
     assert.deepEqual(await asUser('2'), expected);
-    assert.deepEqual(await (await post('/graphql', body)).json(), expected);
+    const result = await post('/graphql', body);
+    assert.deepEqual(await result.json(), expected);
+    assert.ok(internalId);
+    assert.equal(internalId, result.headers.get('X-Request-ID'));
     const bad = await post('/graphql', { query, variables: { id, month: 13 } });
     assert.equal((await bad.json()).errors[0].extensions.code, 'BAD_USER_INPUT');
   });

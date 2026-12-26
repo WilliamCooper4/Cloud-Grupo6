@@ -1,4 +1,5 @@
 import './shared/config.js';
+import { httpLogging, log, requestId } from './shared/logging.js';
 import { request } from 'node:http';
 import express from 'express';
 import helmet from 'helmet';
@@ -8,7 +9,8 @@ import { mountDocs } from './docs/openapi.js';
 import { verifyToken } from './middlewares/auth.middlewares.js';
 
 const app = express();
-app.use(helmet(), cors({ origin: 'http://localhost:5173', credentials: true }));
+app.use(httpLogging('gateway'));
+app.use(helmet(), cors({ exposedHeaders: ['X-Request-ID'], origin: 'http://localhost:5173', credentials: true }));
 app.use(rateLimit({ windowMs: 900000, limit: 100, message: 'Too many requests, try again later' }));
 app.get('/health', (req, res) => res.sendStatus(200));
 mountDocs(app);
@@ -19,7 +21,7 @@ const domains = {
 };
 
 function forward(domain, req, res) {
-  const headers = {};
+  const headers = { 'X-Request-ID': requestId() };
   for (const key of ['content-type', 'content-length', 'accept', 'authorization']) {
     if (req.headers[key]) headers[key] = req.headers[key];
   }
@@ -36,7 +38,8 @@ function forward(domain, req, res) {
     response.on('error', () => res.destroy());
     response.pipe(res);
   });
-  upstream.on('error', () => {
+  upstream.on('error', error => {
+    log('ERROR', 'upstream.error', { domain, errorType: error.name });
     if (res.headersSent) return res.destroy();
     res.status(503).json({ success: false, msg: 'Service unavailable' });
   });

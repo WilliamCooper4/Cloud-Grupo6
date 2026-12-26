@@ -1,3 +1,4 @@
+import { log, databaseError } from '../../shared/logging.js';
 import { ApolloServer } from '@apollo/server';
 import { GraphQLError } from 'graphql';
 import { Local } from '../models/index.js';
@@ -10,7 +11,11 @@ function fail(code, message) {
 
 const server = new ApolloServer({
   includeStacktraceInErrorResponses: false,
-  formatError(error) {
+  formatError(error, original) {
+    databaseError(original.originalError);
+    const code = error.extensions?.code;
+    log(['SERVICE_UNAVAILABLE', 'INTERNAL_SERVER_ERROR'].includes(code) ? 'ERROR' : 'WARN',
+      'graphql.error', { code });
     if (error.extensions?.code === 'INTERNAL_SERVER_ERROR')
       return { ...error, message: 'Erro interno' };
     return error;

@@ -125,11 +125,42 @@ primeiro valor publicado. Uma correção ou eliminação antes do envio pode sub
 ou cancelar um evento pendente. Se o aviso for eliminado, uma reentrega pode recriá-lo.
 O broker único e o seu volume local ainda constituem um ponto único de falha.
 
+### Logging e diagnóstico
+
+Cada réplica escreve um evento JSON por linha na saída do processo. O Docker
+recolhe estas linhas e permite consultar as réplicas por serviço. Usamos
+AsyncLocalStorage em Node.js e ContextVar com logging em Python para separar
+pedidos concorrentes. A retenção depende do controlador de logs do Docker.
+Não existe armazenamento central permanente.
+
+O gateway gera um UUID por pedido, mesmo que o cliente envie um identificador.
+Devolve-o em `X-Request-ID` e propaga-o nas chamadas HTTP internas. Assim,
+um POST de leitura pode ser seguido no gateway, em Leituras e em Equipamentos.
+Os eventos de ligação e do processamento assíncrono RabbitMQ são independentes
+do contexto HTTP e podem não ter `requestId`.
+
+Cada evento inclui hora UTC, serviço, nível e nome. Os acessos incluem ainda
+método, rota sem identificadores, estado HTTP e duração em milissegundos.
+O gateway mede a duração total até ao fecho da resposta e o FastAPI mede
+até obter a resposta do controlador. Comparar as durações ajuda a localizar
+atrasos. Somar durações sobrepostas contaria o mesmo tempo mais de uma vez.
+Omitimos verificações de saúde com estado 200 para reduzir ruído.
+
+- **INFO** acompanha pedidos com sucesso, redirecionamentos e ligações à base de dados.
+- **WARN** inclui respostas 4xx, recusas de acesso, desconexões e tentativas de reconexão.
+- **ERROR** identifica respostas 5xx, pedidos interrompidos no Express e falhas de dependências.
+  Procurar `upstream.error` para identificar o destino ou `database.error` para identificar
+  a classe de erro. Verificar também `graphql.error` mesmo com HTTP 200.
+
+Os registos da aplicação excluem corpos, cookies, tokens, parâmetros de consulta
+e mensagens brutas de exceções. Os testes cobrem pedidos concorrentes, propagação
+entre serviços, falha simulada de MongoDB e omissão de valores privados.
+
 ### Disponibilidade e demonstração
 
 - Distribuir pelo menos duas réplicas de cada componente por nós diferentes, com capacidade de substituição. Prever três managers para tolerar a perda de um sem perder quórum. Verificar que as restrições de colocação permitem essa distribuição.
 - Confirmar a redundância do endereço de entrada e do MongoDB. O endereço Atlas, por si só, não comprova tolerância a falhas. Definir o comportamento quando o email ou o armazenamento de imagens falharem.
-- Registar identificador de pedido, serviço, rota, duração, estado HTTP e erros em JSON. Excluir palavras-passe, tokens e dados pessoais. Medir a taxa de erros e a latência durante os ensaios.
+- Medir a taxa de erros e a latência durante os ensaios.
 - Num ambiente de teste com vários nós, manter pedidos em curso e simular a perda de uma réplica e de um nó. Registar falhas, tempo de recuperação e redistribuição. Testar separadamente a indisponibilidade da persistência.
 - Para demonstrar escala na stack atual, usar os comandos abaixo. A última linha repõe a escala inicial. Este ensaio num só computador demonstra replicação, sem comprovar tolerância à perda do nó.
 
@@ -158,8 +189,8 @@ Avaliação do repositório local e da stack observada. Os elementos propostos a
 | 9 | Implementado | Registo, login, renovação e logout. Repetir demonstração com o novo JWT. |
 | 10 | Implementado | Consulta location em POST /graphql com JWT, filtros mensais e campos selecionáveis. |
 | 11 | Implementado | Apenas a porta 3000 está publicada. |
-| 12 | Parcial | Existem mensagens de consola. Falta logging correlacionado e documentado. |
-| 13 | Parcial | Acrescentar GET de contador, GET e PATCH de leitura, avisos e tickets à coleção. |
+| 12 | Implementado | Logs JSON correlacionados por pedido HTTP. Estratégia acima e demonstração no README. |
+| 13 | Implementado | SmartWater REST cobre as 38 operações REST públicas e a saúde do gateway. A consulta GraphQL está numa coleção separada. |
 | 14 | Implementado localmente | Stack com RabbitMQ configurada. Falta validar o novo deploy no Swarm. |
 | 15 | Em falta | Um nó e uma réplica por serviço. Demonstrar redundância ponta a ponta. |
 | 16 | Parcial | Swarm permite ajustar réplicas. Registar ensaios de aumento e redução sob carga. |
