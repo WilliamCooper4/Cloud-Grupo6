@@ -6,7 +6,7 @@ export const verifyToken = (req, res, next) => {
     const authHeader = req.headers.authorization;
 
     if (!authHeader) return res.status(401).json({msg: "No token provided!" });
-      
+
     // 2. validate format: Bearer <token>
     const [scheme, token] = authHeader.split(' ');
 
@@ -14,7 +14,7 @@ export const verifyToken = (req, res, next) => {
       return res.status(401).json({ msg: "Invalid Authorization format. Use: Bearer <token>" });
 
     // 3. verify token
-    const decoded = jwt.verify(token, process.env.SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_PUBLIC_KEY, { algorithms: ['RS256'] });
 
     // 4. Attach user info to requestreq
     req.user = decoded;

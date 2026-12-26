@@ -1,73 +1,58 @@
+import './shared/config.js';
+import { request } from 'node:http';
 import express from 'express';
-import { mountDocs } from './docs/openapi.js';
-import { WorkerUnavailable } from './services/client.js';
 import helmet from 'helmet';
-import 'dotenv/config';
 import cors from 'cors';
 import { rateLimit } from 'express-rate-limit';
-import cookieParser from 'cookie-parser';
-import { v2 as cloudinary } from 'cloudinary';
-
-const limiter= rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 100,
-  message: "Too many requests, try again later"
-})
-
-cloudinary.config({
-  cloud_name: process.env.C_CLOUD_NAME,
-  api_key: process.env.C_API_KEY,
-  api_secret: process.env.C_API_SECRET
-})
-
-import usersRouter from './routes/users.js';
-import locationsRouter from './routes/locations.js';
-import warningsRouter from './routes/warnings.js';
-import ticketsRouter from './routes/tickets.js';
-import readingsRouter from './routes/readings.js';
-import controllersRouter from './routes/controllers.js';
-import countersRouter from './routes/counters.js'
+import { mountDocs } from './docs/openapi.js';
+import { verifyToken } from './middlewares/auth.middlewares.js';
 
 const app = express();
-
-const host = process.env.HOST || 'localhost';
-const port = process.env.PORT || 3000;
-
-app.use(helmet());
-app.use(cors({
-  origin: 'http://localhost:5173',
-  credentials: true
-}));
-app.use(express.json());
-app.use(cookieParser());
-
-app.use((err, req, res, next) => {
-  if (err.type === 'entity.parse.failed') {
-    return res.status(400).json({ success: false, msg: "Invalid JSON" });
-  }
-  next(err);
-});
-
-app.use(limiter);
+app.use(helmet(), cors({ origin: 'http://localhost:5173', credentials: true }));
+app.use(rateLimit({ windowMs: 900000, limit: 100, message: 'Too many requests, try again later' }));
+app.get('/health', (req, res) => res.sendStatus(200));
 mountDocs(app);
 
-app.use('/users', usersRouter);
-app.use('/locations', locationsRouter);
-app.use('/warnings', warningsRouter);
-app.use('/tickets', ticketsRouter);
-app.use('/readings', readingsRouter);
-app.use('/controllers', controllersRouter);
-app.use('/counters', countersRouter);
+const domains = {
+  users: ['users'], equipment: ['locations', 'counters', 'controllers'],
+  readings: ['readings'], notifications: ['tickets', 'warnings']
+};
 
-app.use((req, res) => {
-  res.status(404).json({ error: 'Not found' });
-});
+function forward(domain, req, res) {
+  const headers = {};
+  for (const key of ['content-type', 'content-length', 'accept', 'authorization']) {
+    if (req.headers[key]) headers[key] = req.headers[key];
+  }
+  if (domain === 'users' && req.headers.cookie) headers.cookie = req.headers.cookie;
+  const target = new URL(process.env[domain.toUpperCase() + '_URL']);
+  const upstream = request({
+    hostname: target.hostname, port: target.port, method: req.method,
+    path: req.originalUrl, headers, signal: AbortSignal.timeout(30000)
+  }, response => {
+    res.status(response.statusCode);
+    for (const key of ['content-type', 'set-cookie', 'cache-control', 'location']) {
+      if (response.headers[key]) res.setHeader(key, response.headers[key]);
+    }
+    response.on('error', () => res.destroy());
+    response.pipe(res);
+  });
+  upstream.on('error', () => {
+    if (res.headersSent) return res.destroy();
+    res.status(503).json({ success: false, msg: 'Service unavailable' });
+  });
+  req.on('aborted', () => upstream.destroy());
+  req.pipe(upstream);
+}
 
-app.use((err, req, res, next) => {
-  if (!(err instanceof WorkerUnavailable)) return next(err);
-  res.status(503).json({ success: false, msg: err.message });
-});
+for (const [domain, prefixes] of Object.entries(domains)) {
+  app.use(prefixes.map(prefix => '/' + prefix), (req, res, next) => {
+    if (!req.originalUrl.startsWith('/')) return res.sendStatus(400);
+    const open = domain === 'notifications' || (domain === 'users' && req.method === 'POST'
+      && /^\/(login|register|refresh|logout)\/?$/i.test(req.path));
+    if (open) return next();
+    verifyToken(req, res, next);
+  }, (req, res) => forward(domain, req, res));
+}
 
-export default app.listen(port, host, () => {
-  console.log(`App listening at http://${host}:${port}`);
-});
+app.use((req, res) => res.status(404).json({ error: 'Not found' }));
+export default app.listen(Number(process.env.PORT ?? 3000), process.env.HOST || '0.0.0.0');

@@ -1,33 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import mongoose from 'mongoose';
+import { generateKeyPairSync } from 'node:crypto';
 import jwt from 'jsonwebtoken';
-import { createWorker } from '../services/worker.js';
-import { tasks } from '../services/tasks.js';
-import { runTask } from '../services/client.js';
+import { domains } from '../scripts/config.js';
+import auth from '../utilizadores-auth/services/utilizadores-auth.js';
+import equipment from '../locais-equipamentos/services/locais-equipamentos.js';
+import express from 'express';
 
-test('Gateway and four isolated HTTP workers', async t => {
-  const endpoints = new Map();
+test('Gateway, domain services and simulated readings endpoint', async t => {
   const request = globalThis.fetch;
-  for (const name of Object.keys(tasks)) {
-    const server = createWorker(name).listen(0, '127.0.0.1');
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  Object.assign(process.env, {
+    PORT: '0', HOST: '127.0.0.1', JWT_REFRESH_SECRET: 'refresh-test-only',
+    JWT_PRIVATE_KEY: keys.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    JWT_PUBLIC_KEY: keys.publicKey.export({ type: 'spki', format: 'pem' }),
+    READINGS_LINK: 'readings-test', USERS_LINK: 'users-test'
+  });
+  const readings = express();
+  readings.use(express.json());
+  readings.post('/internal/query', (req, res) => {
+    if (req.get('X-Service-Key') !== 'readings-test') return res.sendStatus(403);
+    res.json({ [req.body.ids[0]]: [{ leitura: 0 }] });
+  });
+  for (const [role, domain] of Object.entries(domains)) {
+    if (role === 'gateway') continue;
+    const app = role === 'readings' ? readings : (await import('../' + domain + '/app.js')).app;
+    const server = app.listen(0, '127.0.0.1');
     t.after(() => server.close());
     await once(server, 'listening');
-    endpoints.set(name, 'http://127.0.0.1:' + server.address().port);
+    process.env[role.toUpperCase() + '_URL'] = 'http://127.0.0.1:' + server.address().port;
   }
-  // Resolve Swarm DNS names to ephemeral loopback ports for this test.
-  t.mock.method(globalThis, 'fetch', (url, options) => {
-    const { hostname, pathname } = new URL(url);
-    assert.ok(endpoints.has(hostname));
-    return request(endpoints.get(hostname) + pathname, options);
-  });
-  Object.assign(process.env, {
-    SWARM_MODE: 'true', PORT: '0', HOST: '127.0.0.1', SECRET: 'test-only',
-    JWT_REFRESH_SECRET: 'refresh-test-only',
-    DOTENV_CONFIG_PATH: 'test/nonexistent.env'
-  });
-  t.mock.method(mongoose, 'connect', async () => {});
   const { default: gateway } = await import('../init.js');
   t.after(() => gateway.close());
   if (!gateway.listening) await once(gateway, 'listening');
@@ -41,7 +44,11 @@ test('Gateway and four isolated HTTP workers', async t => {
     for (const [group, files] of Object.entries(groups)) {
       const expected = [];
       for (const file of files) {
-        const { default: router } = await import('../routes/' + file + '.js');
+        if (file === 'readings') {
+          expected.push('post /readings', 'get /readings/{id}', 'patch /readings/{id}', 'delete /readings/{id}');
+          continue;
+        }
+        const { default: router } = await import('../' + domains[group] + '/routes/' + file + '.js');
         for (const { route } of router.stack) {
           if (!route) continue;
           const path = ('/' + file + route.path).replace(/\/$/, '').replace(/:(\w+)/g, '{$1}');
@@ -64,14 +71,13 @@ test('Gateway and four isolated HTTP workers', async t => {
       assert.deepEqual(operations.sort(), expected.sort());
     }
   });
-  const { Counter, Leitura, User } = await import('../models/db.config.js');
-  t.mock.method(Counter, 'findById', async () => ({ _id: 'abc' }));
-  t.mock.method(Leitura, 'create', async data => data);
+  const { Counter } = await import('../locais-equipamentos/models/index.js');
+  const { User } = await import('../utilizadores-auth/models/index.js');
   t.mock.method(Counter, 'create', async data => data);
   const password = 'example-password';
-  const hash = await runTask('utilizadores-auth', 'hash', { password });
+  const hash = await auth.hash({ password });
   t.mock.method(User, 'findOne', async () => ({ password: hash }));
-  const token = jwt.sign({ sub: '1', accessAdmin: 'ADM' }, process.env.SECRET);
+  const token = jwt.sign({ sub: '1', accessAdmin: 'ADM' }, process.env.JWT_PRIVATE_KEY, { algorithm: 'RS256', expiresIn: '1h' });
   const post = (path, data) => request(base + path, {
     method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
     body: JSON.stringify(data)
@@ -79,7 +85,7 @@ test('Gateway and four isolated HTTP workers', async t => {
 
   await t.test('login verifies credentials remotely', async () => {
     assert.equal((await post('/users/login', { username: 'test', password: 'wrong' })).status, 401);
-    assert.equal(await runTask('utilizadores-auth', 'compare', { password, hash }), true);
+    assert.equal(await auth.compare({ password, hash }), true);
   });
   await t.test('login, refresh, expiry and logout use the same jwt cookie', async () => {
     const user = { _id: '1', password: hash, save: async () => {} };
@@ -94,20 +100,20 @@ test('Gateway and four isolated HTTP workers', async t => {
     });
     const renewed = await send('refresh', refreshToken);
     assert.equal(renewed.status, 200);
-    assert.equal(jwt.verify((await renewed.json()).accessToken, process.env.SECRET).sub, '1');
+    assert.equal(jwt.verify((await renewed.json()).accessToken, process.env.JWT_PUBLIC_KEY).sub, '1');
     const expired = jwt.sign({ sub: '1' }, process.env.JWT_REFRESH_SECRET, { expiresIn: -1 });
     assert.equal((await send('refresh', expired)).status, 401);
     const logout = await send('logout', refreshToken);
     assert.equal(logout.status, 200);
     assert.match(logout.headers.get('set-cookie'), /^jwt=;.*Expires=/i);
   });
-  await t.test('gateway authenticates and persists readings', async () => {
+  await t.test('protected routes, private endpoints and reading composition', async () => {
     assert.equal((await request(base + '/readings', { method: 'POST' })).status, 401);
-    const r = await post('/readings', { leitura: '0', id_contador: 'abc' });
-    assert.equal(r.status, 201);
-    assert.equal((await r.json()).data.leitura, 0);
-    assert.equal((await post('/readings', { leitura: 'abc', id_contador: 'abc' })).status, 400);
-    assert.equal(Leitura.create.mock.callCount(), 1);
+    assert.equal((await post('/internal/query', {})).status, 404);
+    assert.equal((await request(process.env.EQUIPMENT_URL + '/internal/counter', { method: 'POST' })).status, 403);
+    t.mock.method(Counter, 'find', () => ({ select: () => ({ lean: async () => [{ _id: 'abc' }] }) }));
+    const rows = await equipment.withReadings({ id_local: 'site' });
+    assert.equal(rows[0].leituras[0].leitura, 0);
   });
   await t.test('counter must belong to exactly one site or controller', async () => {
     assert.equal((await post('/counters', { tipo: 'a', id_local: '1', id_controlo: '2' })).status, 400);
@@ -116,8 +122,7 @@ test('Gateway and four isolated HTTP workers', async t => {
   await t.test('notifications and worker isolation', async () => {
     assert.equal((await request(base + '/warnings')).status, 200);
     assert.equal((await post('/tickets', {})).status, 501);
-    assert.equal((await request(endpoints.get('leituras-consumo') + '/hash', { method: 'POST' })).status, 404);
-    endpoints.delete('notificacoes-ocorrencias');
+    process.env.NOTIFICATIONS_URL = 'http://127.0.0.1:1';
     assert.equal((await request(base + '/warnings')).status, 503);
   });
 });

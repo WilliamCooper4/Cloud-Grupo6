@@ -1,7 +1,7 @@
 # Cloud-Grupo6
 Projeto de Programação na ESMAD pela grupo 6 em 26/27
 
-[Ver a arquitetura atual, a proposta para a entrega e a avaliação das 22 alíneas](docs/arquitetura.md)
+[Ver a arquitetura atual, a avaliação das 22 alíneas](docs/arquitetura.md)
 
 ## Swagger UI e OpenAPI
 
@@ -18,82 +18,77 @@ Em `POST /users/login`, selecionar **Try it out**, introduzir as credenciais
 de teste e executar. Em **Authorize**, colar apenas o valor de `accessToken`.
 O navegador gere o cookie de renovação. Os pedidos podem modificar dados reais.
 
-O `swagger-jsdoc` lê as anotações `@openapi` de `routes/*.js` no arranque.
-Ao alterar uma rota, atualizar a anotação e os esquemas em `docs/components.js`.
-Executar `npm test` para comparar os caminhos e métodos com os routers Express.
-Em Docker, reconstruir a imagem e atualizar o gateway.
+O swagger-jsdoc lê `*/routes/*.js` quando o gateway arranca.
+Ao alterar rotas, atualizar as anotações e `docs/components.js`.
+O serviço FastAPI também gera a sua própria especificação interna.
+
+## Configuração
+
+Usar Node.js 24 ou superior. Criar um ficheiro local `.env` na raiz.
+Apenas os scripts de preparação leem este ficheiro. Não publicar `.env`
+nem a pasta `.runtime`, que contém a chave privada e configurações locais.
+
+- Definir `DB_NAME` e, para outro cluster, `DB_URI` com os servidores e opções MongoDB, sem credenciais. O valor por omissão aponta ao Atlas do projeto.
+- Criar contas com as permissões por coleção indicadas em [arquitetura](docs/arquitetura.md).
+  Usar `DB_PASSWORD_USERS`, `DB_PASSWORD_EQUIPMENT`, `DB_PASSWORD_READINGS` e
+  `DB_PASSWORD_NOTIFICATIONS`. Enquanto não houver uma senha individual,
+  o script usa `worker_Pass`. A partilha permite que quem conheça uma senha
+  tente entrar com as outras contas. Usar senhas distintas no Atlas e no ficheiro.
+- Definir `JWT_REFRESH_SECRET` para renovação de sessões.
+  O script gera a chave RS256 em `.runtime/signing.pem` no primeiro arranque.
+  Preservar esta chave entre instalações para manter os tokens de acesso válidos.
+  Os tokens antigos HS256 precisam de renovação ou novo login.
+- Para registo e edição de perfis, configurar `EMAIL_SERVICE`, `EMAIL_USER`,
+  `EMAIL_PASS`, `C_CLOUD_NAME`, `C_API_KEY` e `C_API_SECRET`.
+- As antigas variáveis `DB_USER`, `DB_PASSWORD`, `SECRET` e `DB_HOST` não são usadas.
 
 ## Docker Swarm
 
-O gateway (`init.js`) corre num manager. É o único serviço que publica uma
-porta (3000), recebe o segredo com o conteúdo de `.env` e acede ao MongoDB.
-Mantém as rotas HTTP, autorização, JWT, operações de persistência, envio SMTP
-e uploads para Cloudinary. O Swarm gere o agendamento e as réplicas.
-
-Os quatro serviços usam a mesma imagem e um processo Express por réplica.
-Cada um comunica com o gateway numa rede overlay cifrada distinta, na porta
-interna 4000. O gateway delega apenas as tarefas abaixo. Operações simples
-como eliminar uma leitura continuam inteiramente no gateway.
-
-| Serviço | Tarefas |
-|---|---|
-| utilizadores-auth | Gerar e comparar hashes bcrypt |
-| leituras-consumo | Validar leituras e calcular o intervalo mensal UTC |
-| notificacoes-ocorrencias | Preparar textos de email e responder a avisos e tickets |
-| locais-equipamentos | Preparar dados de locais e controladores e validar associações de contadores |
-
-Avisos e tickets ainda não persistem dados. As rotas de tickets antes sem
-resposta devolvem 501. Se um worker estiver indisponível, o gateway devolve
-503 nas operações que dependem dele.
-
-### Configuração
-
-Preencher o ficheiro local `.env` antes do deploy. Não o incluir no Git.
-
-- MongoDB usa `DB_USER`, `DB_PASSWORD` e `DB_NAME`. Os servidores Atlas
-  continuam definidos em `models/db.config.js`. O código atual ignora `DB_HOST`.
-- JWT precisa de `SECRET` e `JWT_REFRESH_SECRET` distintos.
-- Email usa `EMAIL_SERVICE`, `EMAIL_USER` e `EMAIL_PASS`.
-- Imagens usam `C_CLOUD_NAME`, `C_API_KEY` e `C_API_SECRET`.
-
-O Swarm cria o segredo a partir de `.env`. Para alterar os valores depois
-do deploy, usar um novo nome de segredo e atualizar a referência no gateway.
-
-### Teste num único nó Linux com PowerShell
-
-Com o Docker em modo de contentores Linux, executar `docker swarm init`
-apenas se o nó ainda não pertencer a um Swarm. Na raiz do projeto executar
+Em Docker Desktop com contentores Linux e um único nó, executar `docker swarm init`
+apenas se ainda não estiver num Swarm. Na raiz do projeto executar
 
 ```powershell
-docker build -t smartwater:local .
-$env:TASK_NODE_ROLE = "manager"
-docker stack deploy --resolve-image never -c stack.yml smartwater
+npm run deploy:local
 docker stack services smartwater
 docker stack ps smartwater --no-trunc
-Invoke-WebRequest http://localhost:3000/warnings
+Invoke-WebRequest http://localhost:3000/health
 ```
 
-Esperar que os cinco serviços tenham uma réplica ativa antes do pedido.
+O script constrói cinco imagens, cria cinco Docker Secrets versionados
+por stdin e executa `docker stack deploy`. Aguardar 1/1 em cada serviço.
+Só o gateway publica a porta 3000. O endpoint de saúde do gateway só
+confirma o estado do próprio processo. Verificar os restantes serviços
+com `docker ps`. Repetir o comando de deploy para aplicar alterações.
+As chaves internas são renovadas em conjunto. Pode haver indisponibilidade
+durante a atualização. Os segredos externos antigos permanecem no Swarm
+para recuperação. Rever e retirar os que já não forem necessários.
 
-### Vários nós Linux
-
-No manager, usar `docker swarm join-token worker` e executar o comando
-de adesão apresentado em cada worker. É necessário pelo menos um worker.
-Usar um registo de imagens acessível por todos os nós e substituir o
-endereço de exemplo por um repositório autorizado.
+Para vários nós Linux, adicionar workers ao Swarm, autenticar o Docker
+num registo autorizado e definir `SMARTWATER_REGISTRY` com o prefixo do
+registo e namespace, sem barra final. Executar `npm run deploy` no manager.
+Este comando envia as imagens para esse registo. O gateway fica num manager
+e os serviços de domínio nos workers. Para demonstrar escala executar
 
 ```powershell
-$env:TASK_NODE_ROLE = "worker"
-$env:SMARTWATER_IMAGE = "registry.example.com/grupo6/smartwater:v1"
-docker build -t $env:SMARTWATER_IMAGE .
-docker push $env:SMARTWATER_IMAGE
-docker stack deploy --with-registry-auth -c stack.yml smartwater
-docker stack services smartwater
-docker service scale smartwater_leituras-consumo=2
+docker service scale smartwater_leituras-consumo=3
+docker service ps smartwater_leituras-consumo
+docker service scale smartwater_leituras-consumo=1
 ```
 
-### Desenvolvimento sem Swarm
+## Desenvolvimento sem Swarm
 
-Com Node.js 24, executar `npm ci` e `npm start`. Sem `SWARM_MODE=true`,
-o gateway executa as tarefas localmente. `npm test` testa a comunicação
-HTTP com quatro servidores locais e simula o MongoDB.
+Com a porta 3000 livre e Python 3.12 num ambiente virtual ativo, executar
+`npm ci`, `python -m pip install -r leituras-consumo/requirements.txt` e
+`npm start`. O gateway usa a porta 3000 e os processos internos usam
+4101 a 4104 na interface local. O arranque local também usa o Atlas configurado.
+
+## Testes sem escrita no Atlas
+
+```powershell
+npm test
+docker build -t smartwater-readings:test leituras-consumo
+Get-Content -Raw test/readings_test.py | docker run --rm -i --network none smartwater-readings:test python -
+```
+
+Os testes Node simulam as operações MongoDB e o serviço de leituras.
+Os testes Python exercitam a API FastAPI com a coleção simulada.

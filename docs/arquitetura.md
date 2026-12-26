@@ -1,62 +1,59 @@
 # SmartWater · Arquitetura e avaliação
 
-## O que está em execução
+A SmartWater permite gerir locais, equipamentos e leituras de água.
+Os utilizadores consultam os seus locais. As equipas de manutenção
+gerem os contadores e as medições. O tratamento de avisos e tickets
+fica para a última fase.
 
-A SmartWater permite gerir locais, equipamentos e leituras de água. O objetivo é que um utilizador acompanhe o consumo dos seus locais e que equipas de manutenção registem medições e tratem ocorrências.
-
-Na verificação local, o Swarm tinha um nó (`docker-desktop`) e cinco serviços com uma réplica ativa cada. Todos usam a imagem `smartwater:local`. O comando de arranque e a variável `WORKER` selecionam o processo. Só o gateway publica uma porta.
-
-```mermaid
-flowchart TB
-  C[Cliente HTTP] -->|porta 3000| G
-  subgraph N["Docker Desktop · 1 nó manager"]
-    G["Gateway · init.js<br/>Rotas, JWT, controladores e persistência"]
-    G -->|bcrypt| U["utilizadores-auth"]
-    G -->|Validação e períodos| L["leituras-consumo"]
-    G -->|Textos e respostas provisórias| O["notificacoes-ocorrencias"]
-    G -->|Associação de contadores| E["locais-equipamentos"]
-  end
-  G --> DB[(MongoDB Atlas)]
-  G --> M[Email e Cloudinary]
-  classDef entry fill:#164e63,color:#fff,stroke:#164e63
-  class G entry
-```
-
-Por exemplo, em `POST /readings`, o gateway verifica o JWT e o perfil, pede a validação da leitura e depois consulta o contador e grava a leitura. O serviço de leituras não disponibiliza um CRUD próprio. Se o único nó falhar, todas as rotas ficam indisponíveis.
-
-## Arquitetura proposta para a entrega
-
-A proposta mantém um endereço público e centraliza o acesso ao MongoDB num serviço interno replicado. A separação da persistência permite que o gateway encaminhe pedidos sem receber chamadas de retorno dos quatro serviços. Esta alteração à função de `init.js` ainda não foi implementada.
+## Arquitetura atual
 
 ```mermaid
 flowchart TB
-  C[Cliente HTTP] --> B["Entrada redundante · um endereço público"]
-  B --> G["Gateway · init.js · 2+ réplicas<br/>Encaminhamento e validação JWT"]
-  G -->|/users| U["Utilizadores e autenticação<br/>Node.js · Express"]
-  G -->|/locations /controllers /counters| E["Locais e equipamentos<br/>Node.js · Express"]
-  G -->|/readings /graphql| L["Leituras e consumo<br/>Python · FastAPI"]
-  G -->|/warnings /tickets| O["Avisos e ocorrências<br/>Node.js · Express"]
+  C[Cliente HTTP] -->|porta 3000| G["Gateway · Express<br/>JWT, CORS, limites, Swagger"]
+  G -->|/users| U[Utilizadores · Express]
+  G -->|/locations /controllers /counters| E[Equipamentos · Express]
+  G -->|/readings| L[Leituras · FastAPI]
+  G -->|/warnings /tickets| N[Notificações · Express]
+  U -->|Verificar locais antes da eliminação| E
   L -->|Confirmar contador| E
-  U & E & L & O --> D["Persistência interna · 2+ réplicas<br/>Operações limitadas por domínio"]
-  D --> DB[(MongoDB replicado)]
-  classDef entry fill:#164e63,color:#fff,stroke:#164e63
-  classDef domain fill:#ccfbf1,color:#134e4a,stroke:#0f766e
-  class G entry
-  class U,E,L,O domain
+  E -->|Consultar ou remover leituras por contador| L
+  subgraph Atlas["MongoDB Atlas · coleções por conta"]
+    A[(utilizadores)]
+    B[(locals, controlls, contadores)]
+    D[(leituras)]
+    F[(avisos, tickets)]
+  end
+  U --> A
+  E --> B
+  L --> D
+  N -. Futuro CRUD .-> F
+  U --> M[Email e Cloudinary]
 ```
 
-Cada domínio terá rotas, controladores, serviços, modelos e OpenAPI próprios. A camada de modelos inclui os esquemas e o cliente da persistência. Cada serviço só poderá operar sobre os seus dados. O serviço de persistência não deve aceitar consultas MongoDB arbitrárias. A centralização simplifica a gestão de credenciais, mas cria uma dependência comum e acrescenta uma chamada de rede.
-
-| Domínio | Operações a demonstrar | Razão da divisão |
+| Serviço | Conta Atlas | Permissões CRUD |
 |---|---|---|
-| Utilizadores | Registar, autenticar, renovar sessão, consultar, alterar e eliminar perfis | Isolar credenciais e emissão de tokens |
-| Equipamentos | Criar, consultar, editar e remover locais, controladores e contadores | Garantir associações válidas entre equipamentos |
-| Leituras | Criar, consultar, corrigir e eliminar medições, consultar consumo mensal por GraphQL | Escalar a ingestão e análise de séries temporais de forma independente |
-| Ocorrências | Abrir, consultar, atualizar e eliminar tickets e avisos | Separar o acompanhamento de incidentes da recolha de dados |
+| Gateway | Nenhuma | Nenhuma |
+| utilizadores-auth | worker_users | utilizadores |
+| locais-equipamentos | worker_equipment | locals, controlls, contadores |
+| leituras-consumo | worker_readings | leituras |
+| notificacoes-ocorrencias | worker_notifications | avisos, tickets |
 
-Express permite reutilizar o código existente. FastAPI permite tipar e validar medições e gerar OpenAPI. GraphQL complementaria o REST para consultar vários contadores e períodos numa única operação.
+O gateway valida os tokens públicos com a chave pública RS256 e encaminha
+o pedido. O serviço de utilizadores assina tokens de acesso e trata os
+cookies de renovação. Os serviços protegidos repetem a validação. Os
+endpoints internos usam credenciais por par de serviços e redes overlay
+cifradas. Apenas o serviço proprietário consulta diretamente as suas coleções.
+Os pedidos de notificações ainda devolvem respostas provisórias.
 
-### Sequência proposta para criar uma leitura
+Express permite reutilizar os controladores e modelos existentes. FastAPI
+usa Pydantic para validar leituras e PyMongo para persistência. A consulta
+de um local combina os contadores com leituras pedidas em lote, evitando
+uma chamada por contador. A falha de leituras pode impedir consultas
+detalhadas e eliminações relacionadas, mantendo disponível a autenticação.
+As eliminações em cascata atravessam serviços sem transação distribuída.
+Uma falha parcial ou uma escrita concorrente pode exigir reconciliação.
+
+### Sequência de criação de uma leitura
 
 ```mermaid
 sequenceDiagram
@@ -64,28 +61,23 @@ sequenceDiagram
   participant G as Gateway
   participant L as Leituras
   participant E as Equipamentos
-  participant P as Persistência
   participant M as MongoDB
-  C->>G: POST /readings + JWT
-  G->>G: Verificar assinatura e validade
-  G->>L: Criar leitura com identidade verificada
-  L->>L: Validar perfil e valor
-  L->>E: Consultar contador
-  E->>P: Obter contador
-  P->>M: Procurar contador
-  M-->>P: Resultado
-  P-->>E: Resultado
-  E-->>L: Estado do contador
+  C->>G: POST /readings com JWT
+  G->>G: Validar JWT
+  G->>L: Reencaminhar pedido
+  L->>L: Verificar perfil e validar medição
+  L->>E: POST /internal/counter
+  E->>M: Procurar contador como worker_equipment
+  M-->>E: Resultado
+  E-->>L: Existe ou não existe
   alt Contador existente
-    L->>P: Gravar leitura
-    P->>M: Inserir leitura
-    M-->>P: Identificador
-    P-->>L: Leitura criada
+    L->>M: Inserir leitura como worker_readings
+    M-->>L: Identificador
     L-->>G: 201 Created
   else Contador inexistente
     L-->>G: 404 Not Found
   end
-  G-->>C: Estado e corpo da resposta
+  G-->>C: Estado e corpo
 ```
 
 ### Disponibilidade e demonstração
@@ -111,18 +103,18 @@ Avaliação do repositório local e da stack observada. Os elementos propostos a
 | Alínea | Estado | Evidência ou trabalho em falta |
 |---|---|---|
 | 1 | Parcial | Contexto e operações acima. Formalizar requisitos e critérios de aceitação por perfil. |
-| 2 | Parcial | Há quatro serviços internos e um diagrama. Transferir a lógica de negócio para cada domínio. |
-| 3 | Por verificar | Existe um remoto Git. Confirmar publicação dos ficheiros e da documentação da primeira entrega. |
-| 4 | Em falta | Todos usam Node.js e a mesma persistência. Implementar a tecnologia distinta. |
-| 5 | Parcial | As camadas estão organizadas globalmente. Separá-las em cada domínio. |
-| 6 | Parcial | O gateway acede ao MongoDB via Mongoose. Verificar as operações com dados de teste reais. |
-| 7 | Em falta | Os workers expõem POST por tarefa. Falta CRUD REST por serviço. Avisos e tickets não persistem dados. |
-| 8 | Parcial | Swagger UI em `/docs/` com quatro vistas por domínio no gateway. Adaptar às APIs autónomas quando forem separadas. |
-| 9 | Parcial | Há registo, login e JWT. Configurar segredos e demonstrar o fluxo completo. |
+| 2 | Parcial | Quatro domínios com imagens próprias. Finalizar notificações. |
+| 3 | Parcial | Publicar a versão reestruturada no GitHub. |
+| 4 | Implementado | Python e FastAPI para leituras, Node.js e Express nos restantes. |
+| 5 | Parcial | Camadas por domínio. Completar modelos e lógica das notificações. |
+| 6 | Implementado | Acesso por conta de serviço no Atlas. |
+| 7 | Parcial | Concluir o CRUD de avisos e tickets. |
+| 8 | Parcial | Swagger público com 35 operações. Rever as provisórias ao concluir notificações. |
+| 9 | Implementado | Registo, login, renovação e logout. Repetir demonstração com o novo JWT. |
 | 10 | Em falta | As dependências GraphQL estão instaladas. Falta uma consulta funcional. |
 | 11 | Implementado | Apenas a porta 3000 está publicada. |
 | 12 | Parcial | Existem mensagens de consola. Falta logging correlacionado e documentado. |
-| 13 | Em falta | Exportar coleção Postman com variáveis, autenticação e todos os pedidos. |
+| 13 | Parcial | Acrescentar GET de contador, GET e PATCH de leitura, avisos e tickets à coleção. |
 | 14 | Implementado localmente | Dockerfile e stack com cinco serviços ativos num nó. |
 | 15 | Em falta | Um nó e uma réplica por serviço. Demonstrar redundância ponta a ponta. |
 | 16 | Parcial | Swarm permite ajustar réplicas. Registar ensaios de aumento e redução sob carga. |

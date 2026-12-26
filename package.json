@@ -5,9 +5,11 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
-    "run": "node init.js",
-    "restart": "nodemon init.js",
-    "start": "node init.js",
+    "run": "node scripts/local.js",
+    "restart": "nodemon scripts/local.js",
+    "start": "node scripts/local.js",
+    "deploy:local": "node scripts/deploy.js --local",
+    "deploy": "node scripts/deploy.js",
     "test": "node --test"
   },
   "repository": {

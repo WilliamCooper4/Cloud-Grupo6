@@ -22,7 +22,7 @@ export const spec = swaggerJsdoc({
     tags: Object.values(domains).flat().map(name => ({ name })),
     components
   },
-  apis: [fileURLToPath(new URL('../routes/*.js', import.meta.url)).replaceAll('\\', '/')]
+  apis: [fileURLToPath(new URL('../*-*/routes/*.js', import.meta.url)).replaceAll('\\', '/')]
 });
 
 export function mountDocs(app) {
